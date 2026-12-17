@@ -1,0 +1,19 @@
+{
+  "name": "lunch-roll",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/server/main.ts",
+    "check": "tsc --noEmit",
+    "test": "bun test",
+    "build:client": "bun build src/client/main.ts --outfile public/app.js --target browser"
+  },
+  "dependencies": {
+    "hono": "^4",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "bun-types": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
