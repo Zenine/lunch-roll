@@ -13,6 +13,11 @@ export function candidateShopIds(shopIds: number[], excludedIds: number[]): numb
   return shopIds.filter((id) => !ex.has(id));
 }
 
+// 重 roll 时避开刚才的结果；候选不足 3 家不避开，否则两家会来回切换、没有随机可言。
+export function rerollCandidates(cands: number[], lastId: number | null): number[] {
+  return lastId === null || cands.length < 3 ? cands : cands.filter((id) => id !== lastId);
+}
+
 // 多次吃过时按最近一次计，不叠乘。
 export function recencyWeight(shopId: number, history: HistoryItem[], today: string): number {
   let min = Infinity;

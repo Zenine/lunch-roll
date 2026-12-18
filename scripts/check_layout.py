@@ -31,7 +31,10 @@ JS = """() => {
   const sel = 'button, a[href], select, input, textarea, [role=button]';
   const out = [];
   for (const e of document.querySelectorAll(sel)) {
-    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    const r = { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height };
+    const list = e.closest('.add-body');  // 滚动区内只算露出来的部分
+    if (list) { const c = list.getBoundingClientRect(); r.top = Math.max(r.top, c.top); r.bottom = Math.min(r.bottom, c.bottom); r.height = r.bottom - r.top; }
     if (r.width < 1 || r.height < 1 || cs.display === 'none' || cs.visibility === 'hidden') continue;
     if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
     const top = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1));
@@ -51,6 +54,7 @@ def check(pg, state, w, need=()):
         if not any(n in t for t in names): fails.append(f"{state}-{w}: 缺少可点击元素“{n}”（实有 {names}）")
     for i in range(len(els)):
         for j in range(i + 1, len(els)):
+            if {els[i]["t"], els[j]["t"]} == {"店名", "清空"}: continue  # 清空按钮就在输入框内
             if inter(els[i], els[j]): fails.append(f"{state}-{w}: “{els[i]['t']}” 与 “{els[j]['t']}” 重叠")
         if els[i]["right"] > r["iw"] + 0.5: fails.append(f"{state}-{w}: “{els[i]['t']}” 超出右侧")
     print(f"{state}-{w}: scrollWidth={r['sw']}/{r['iw']} 元素 {len(els)} 个：{names}")
@@ -68,10 +72,10 @@ with sync_playwright() as p:
             return c
         ctx = new(); pg = ctx.new_page()
         pg.goto(BASE + "/"); pg.wait_for_selector(".top-mute")
-        check(pg, "home", w, ["静音", "午饭"])
+        check(pg, "home", w, ["静音", "饭骰"])
         pg.goto(f"{BASE}/r/{room}"); pg.wait_for_selector(".bar button")
         pg.wait_for_selector(".card")
-        check(pg, "room", w, ["静音", "新开饭局", "我的饭局", "邀请同事", "改名", "加店", "roll"])
+        check(pg, "room", w, ["静音", "新开饭局", "我的饭局", "分享饭局", "改名", "加店", "roll"])
         # roll 动画遮罩
         pg.click(".bar button.primary")
         pg.wait_for_selector(".slot-overlay")
@@ -87,7 +91,7 @@ with sync_playwright() as p:
             ib = pg.evaluate("() => { const r = document.querySelector('.drawer .inner').getBoundingClientRect(); return [r.width, r.height / innerHeight]; }")
             if ib[0] > 681 or ib[1] > 0.83: fails.append(f"drawer-{w}: 弹窗尺寸 {ib}")
         pg.fill(".drawer .search-row input", "面")
-        pg.click(".drawer .search-row button")
+        pg.click(".drawer .search-row button.primary")
         try:
             pg.wait_for_selector(".drawer .results .card", timeout=15000)
         except Exception:

@@ -12,7 +12,7 @@ import { createLimiter } from "./limit";
 import { injectMeta } from "./page";
 import { parseRadius } from "../shared/radius";
 import { wgs84ToGcj02 } from "../shared/geo";
-import { beijingDate, candidateShopIds, recencyWeight, pickWeighted } from "../shared/rules";
+import { beijingDate, candidateShopIds, rerollCandidates, recencyWeight, pickWeighted } from "../shared/rules";
 
 export type Deps = {
   db: Database;
@@ -288,7 +288,7 @@ export function createApp(deps: Deps): Hono {
       const current = round.resultShopId === null ? -1 : round.rerollCount;
       if (expected !== current) return { error: "结果已更新，请刷新后再试" };
       const ids = listShops(db, g.room.id, { includeArchived: false }).map((s) => s.id);
-      const cands = candidateShopIds(ids, listExclusions(db, round.id).map((e) => e.shopId));
+      const cands = rerollCandidates(candidateShopIds(ids, listExclusions(db, round.id).map((e) => e.shopId)), round.resultShopId);
       if (cands.length === 0) return { error: "没有可 roll 的店" };
       const history = historyFor(db, g.room.id, today);
       const weights = cands.map((id) => recencyWeight(id, history, today));

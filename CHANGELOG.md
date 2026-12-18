@@ -1,4 +1,8 @@
 # CHANGELOG
+- 2026-12-18 加店改为连续添加：加完不关抽屉、可撤销、标出已在列表、搜索栏固定并保留上次搜索（`client/main.ts`、`add-state.ts`、`style.css`、测试、README）。
+- 2026-12-18 建好饭局后自动弹出分享面板，“分享饭局”按钮移到饭局名右侧（`client/main.ts`、`memory.ts`、`style.css`、测试、README）。
+- 2026-12-18 候选 3 家以上时重 roll 避开刚才那家，不再连出同一家（`shared/rules.ts`、`server/app.ts`、测试、README、设计文档）。
+- 2026-12-18 “我的饭局”每个饭局新增分享按钮（复制链接、二维码、系统分享），布局检查同步新站名（`client/main.ts`、`shared/share.ts`、`check_layout.py`、测试）。
 - 2026-12-17 新增 MIT 许可证，仓库历史压为单次提交后公开（`LICENSE`、README）。
 - 2026-12-17 邀请二维码静区加到 4 格并改为白卡片样式，AGY 清单第 22、23 条定为不做（`client/qr.ts`、`style.css`、测试、审阅归档）。
 - 2026-12-17 结果卡新增“生成图片”：本机 Canvas 画结果图（不含链接），微信长按转发、系统分享或下载（`client/poster*.ts`、`client/main.ts`、`style.css`、测试、README）。

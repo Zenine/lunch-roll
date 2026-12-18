@@ -78,3 +78,13 @@ test("muted defaults to false and persists", () => {
   createMemory(st).setMuted(false);
   expect(createMemory(st).isMuted()).toBe(false);
 });
+
+test("刚建好的饭局只提示分享一次，且只对该饭局", () => {
+  const data = new Map<string, string>();
+  const m = createMemory({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) });
+  expect(m.takeJustCreated("a")).toBe(false);
+  m.markJustCreated("a");
+  expect(m.takeJustCreated("b")).toBe(false);
+  expect(m.takeJustCreated("a")).toBe(true);
+  expect(m.takeJustCreated("a")).toBe(false);
+});

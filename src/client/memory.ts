@@ -45,6 +45,13 @@ export function createMemory(storage: Store) {
       const rest = read<string[]>("lr:seen", []).filter((k) => k !== key);
       write("lr:seen", [...rest, key].slice(-MAX_SEEN));
     },
+    // 刚建好的饭局：进入后自动弹一次分享面板
+    markJustCreated: (roomId: string) => write("lr:just-created", roomId),
+    takeJustCreated(roomId: string): boolean {
+      if (read<string | null>("lr:just-created", null) !== roomId) return false;
+      write("lr:just-created", null);
+      return true;
+    },
     isMuted: (): boolean => read<boolean>("lr:muted", false) === true,
     setMuted: (m: boolean) => write("lr:muted", m),
     locationAgeLabel(now: number): string | null {

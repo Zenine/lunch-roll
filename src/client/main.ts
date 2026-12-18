@@ -7,7 +7,8 @@ import { qrSvg } from "./qr";
 import { playSlot, setMuteToggleHandler } from "./slot";
 import { muteButton, initMuted, installUnlock } from "./sound";
 import { seenKey, shouldPlayResult } from "./reel";
-import { inviteShareData, resultShareText, shareTitle } from "../shared/share";
+import { inviteShareData, resultShareText, shareTitle, roomUrl, inviteHint } from "../shared/share";
+import { addState, addSummary, shopKey, type AddSession } from "./add-state";
 import { posterModel, posterFileName } from "./poster-model";
 import { renderPoster } from "./poster";
 import type { ShopInput, Shop } from "../server/db";
@@ -133,6 +134,7 @@ function drawerHead(title: string, close: () => void): HTMLElement {
   return h("div", { class: "row drawer-head" }, h("h1", { style: "flex:1" }, title), h("button", { onclick: close }, "关闭"));
 }
 const SVG_EMPTY = '<svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="#ef6c00" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 22h34c0 9-7 16-17 16S7 31 7 22Z"/><path d="M15 42h18"/><path d="M17 14c0-3 3-3 3-6M25 14c0-3 3-3 3-6M33 14c0-3 3-3 3-6"/></svg>';
+const SVG_SHARE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
 const SVG_CHEVRON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 function svgSpan(cls: string, svg: string): HTMLElement { const w = h("span", { class: cls }); w.innerHTML = svg; return w; }
 const loadingLine = (text: string) => h("div", { class: "muted loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), text);
@@ -155,6 +157,7 @@ function renderHome() {
     try {
       const r = await api("POST", "/api/rooms", { name: name.value.trim(), ...pos });
       memory.rememberRoom({ id: r.roomId, name: name.value.trim() });
+      memory.markJustCreated(r.roomId);
       location.href = `/r/${r.roomId}`;
     } catch (e) { err.textContent = (e as Error).message; create.disabled = false; }
   };
@@ -207,6 +210,9 @@ async function renderRoom(roomId: string) {
   let state: RoomState | null = null;
   let busy = false;
   let rolling = false; // 等待 roll 接口返回
+  let onState: (() => void) | null = null; // 加店抽屉打开时：轮询后同步按钮状态，并推迟转盘动画
+  let pollFails = 0;
+  let lastSearch: { kw: string; radius: number; pois: AmapPoi[]; center: string } | null = null; // 重开加店时还原
   let animating = false; // roll 请求或动画进行中：按钮禁用、不为他人结果重复播放
   const keyOf = (s: RoomState) => (s.result ? seenKey(roomId, s.today, s.result.rerollCount) : "");
 
@@ -254,11 +260,11 @@ async function renderRoom(roomId: string) {
 
     fill(main, 
       h("div", { class: "title-row" }, h("h1", {}, s.room.name),
-        h("button", { class: "icon-btn", "aria-label": "改名", title: "改名", onclick: () => openRenameDrawer() }, pencilIcon())),
+        h("button", { class: "icon-btn", "aria-label": "改名", title: "改名", onclick: () => openRenameDrawer() }, pencilIcon()),
+        h("button", { class: "small tint share-room", onclick: () => openShareDrawer() }, svgSpan("share-icon", SVG_SHARE), "分享饭局")),
       h("div", { class: "muted" }, `${s.today} · ${s.members.length} 人：${s.members.join("、")}`),
       age ? h("div", { class: "muted" }, age) : null,
       h("div", { class: "row toolbar" },
-        h("button", { class: "small tint", onclick: () => openShareDrawer() }, "邀请同事"),
         h("button", { class: "small", onclick: () => openCenterDrawer() }, "重设中心点"),
         h("button", { class: "small", onclick: () => openRadiusDrawer() }, `默认半径 ${radiusKm(s.room.radiusM)} 公里`)),
       resShop && s.result ? h("div", { class: "result" },
@@ -297,11 +303,13 @@ async function renderRoom(roomId: string) {
     busy = true;
     try {
       const next: RoomState = await api("GET", `/api/rooms/${roomId}`, undefined, mid);
-      state = next;
+      state = next; pollFails = 0;
       const play = shouldPlayResult({ result: next.result, seen: memory.hasSeen(keyOf(next)), hidden: document.hidden });
       render();
-      if (play && next.result && !animating) void animate(next, next.result.shopId);
+      onState?.();
+      if (play && next.result && !animating && !onState) void animate(next, next.result.shopId);
     } catch (e) {
+      if (state && ++pollFails < 3) return; // 偶发断网保留当前页面，连续失败才提示
       fill(main, h("h1", {}, "出错了"), h("div", { class: "err" }, (e as Error).message), h("a", { href: "/" }, "回首页"));
     } finally { busy = false; }
   }
@@ -354,10 +362,12 @@ async function renderRoom(roomId: string) {
         h("a", { class: "btn-link", href: url, download: fileName }, "下载图片")))));
   }
 
-  function openShareDrawer() {
-    const url = `${location.origin}/r/${roomId}`;
-    const name = state?.room.name ?? "";
-    const close = () => fill(drawerHost, );
+  // 默认分享当前饭局；从“我的饭局”打开时传入所选饭局，关闭后回到列表
+  function openShareDrawer(target?: { id: string; name: string }, back?: () => void, justCreated = false) {
+    const id = target?.id ?? roomId;
+    const url = roomUrl(location.origin, id);
+    const name = target?.name ?? state?.room.name ?? "";
+    const close = () => { if (back) back(); else fill(drawerHost, ); };
     const input = h("input", { type: "text", readonly: true, value: url }) as HTMLInputElement;
     const tip = h("div", { class: "muted" });
     const copy = h("button", { class: "primary" }, "复制链接");
@@ -369,11 +379,11 @@ async function renderRoom(roomId: string) {
     const qr = h("div", { class: "qr" });
     qr.innerHTML = qrSvg(url); // 仅含本地生成的 SVG
     fill(drawerHost, h("div", { class: "drawer" }, h("div", { class: "inner" },
-      drawerHead("邀请同事", close),
+      drawerHead(justCreated ? "饭局建好了，发给同事" : target ? `分享“${name}”` : "分享饭局", close),
       input,
       h("div", { class: "row" }, copy, canShare(data) ? h("button", { onclick: () => nativeShare(data) }, "发送给…") : null),
       tip, qr,
-      h("div", { class: "muted" }, "链接即入口，拿到的人都能加入。"))));
+      h("div", { class: "muted" }, inviteHint({ inWeChat: /MicroMessenger/i.test(navigator.userAgent), isCurrent: id === roomId })))));
   }
 
   function openRoomsDrawer() {
@@ -386,6 +396,7 @@ async function renderRoom(roomId: string) {
           h("div", { class: "name" }, r.name, r.id === roomId ? h("span", { class: "tag", style: "margin-left:6px" }, "当前") : null),
           h("div", { class: "actions" },
             r.id === roomId ? null : h("button", { class: "small primary", onclick: () => { location.href = `/r/${r.id}`; } }, "切换"),
+            h("button", { class: "small tint", onclick: () => openShareDrawer(r, draw) }, "分享"),
             h("button", { class: "small", onclick: () => {
               if (!confirm(`从本机记录移除“${r.name}”？不会删除饭局本身。`)) return;
               memory.removeRoom(r.id); draw();
@@ -455,70 +466,138 @@ async function renderRoom(roomId: string) {
   }
 
   function openDrawer() {
-    const err = h("div", { class: "err" });
+    const session: AddSession & { synced: Set<number> } = { pending: new Set(), added: new Map(), synced: new Set() };
+    const rows: (() => void)[] = []; // 每张卡片的按钮刷新函数：只改按钮，不重建列表，保住滚动位置
+    const note = h("div", { class: "err", role: "status" });
+    const summary = h("div", { class: "muted" });
     const results = h("div", { class: "results" });
+    const mineBox = h("div");
     const archivedBox = h("div");
-    const q = h("input", { type: "text", placeholder: "输入店名搜索，如：面" }) as HTMLInputElement;
-    const defaultRadius = state?.room.radiusM ?? 2000;
+    const quick = h("div", {}, mineBox, archivedBox); // 没有搜索时才显示
+    const body = h("div", { class: "add-body" }, results, quick);
+    const centerKey = () => JSON.stringify(state?.room.center);
+    const cached = lastSearch?.center === centerKey() ? lastSearch : null;
+    const q = h("input", { type: "text", placeholder: "搜店名，如：面", enterkeyhint: "search", "aria-label": "店名" }) as HTMLInputElement;
+    const clear = h("button", { class: "clear-btn", "aria-label": "清空", hidden: true }, "×") as HTMLButtonElement;
+    const defaultRadius = cached?.radius ?? state?.room.radiusM ?? 2000;
     const sel = h("select", { "aria-label": "搜索半径" }, ...RADII.map((m) =>
       h("option", { value: String(m), ...(m === defaultRadius ? { selected: true } : {}) }, `${radiusKm(m)} 公里`))) as HTMLSelectElement;
     const scopeHint = h("div", { class: "muted" });
     const showScope = () => { scopeHint.textContent = `只搜索饭局中心 ${radiusKm(Number(sel.value))} 公里内的店`; };
-    sel.addEventListener("change", showScope);
     showScope();
-    const close = () => fill(drawerHost, );
+
+    const sync = () => {
+      rows.forEach((f) => f());
+      summary.textContent = addSummary(state?.shops.length ?? 0, session.added.size);
+    };
+    const close = () => { onState = null; fill(drawerHost, ); void poll(); };
 
     const submit = async (s: ShopInput) => {
-      err.textContent = "";
+      const key = shopKey(s);
+      if (session.pending.has(key)) return;
+      session.pending.add(key); note.textContent = ""; sync();
       try {
         const r = await api("POST", `/api/rooms/${roomId}/shops`, s, mid);
         memory.rememberShop(s);
-        await poll();
-        if (r.existed) alert(r.restored ? "这家店已恢复" : "这家店已在列表中");
-        close();
-      } catch (e) { err.textContent = (e as Error).message; }
+        if (state && !state.shops.some((x) => x.id === r.shop.id)) state.shops.push(r.shop);
+        if (!r.existed || r.restored) session.added.set(key, r.shop.id);
+      } catch (e) { note.textContent = `“${s.name}”没加上：${(e as Error).message}`; }
+      session.pending.delete(key); sync(); void poll();
     };
-    const shopRow = (s: ShopInput, radiusM = currentRadius) => h("div", { class: "card" }, logo(s), h("div", { class: "info" },
-      h("div", { class: "name" }, s.name), ...shopMeta(s, radiusM),
-      h("div", { class: "actions" }, h("button", { class: "small primary", onclick: () => submit(s) }, "加入"))));
-    const inRoom = (s: ShopInput) => !!state?.shops.some((x) => (s.amapId ? x.amapId === s.amapId : x.name === s.name));
+    const undo = async (s: ShopInput) => {
+      const key = shopKey(s);
+      const id = session.added.get(key);
+      if (id === undefined || session.pending.has(key)) return;
+      session.pending.add(key); note.textContent = ""; sync();
+      try {
+        await api("DELETE", `/api/rooms/${roomId}/shops/${id}`, undefined, mid);
+        session.added.delete(key);
+        if (state) state.shops = state.shops.filter((x) => x.id !== id);
+      } catch (e) { note.textContent = `“${s.name}”没撤销成：${(e as Error).message}`; }
+      session.pending.delete(key); sync(); void poll();
+    };
+    // “撤销”放在“已加入”下方，不占用“加入”原来的位置，连点不会误撤
+    const addAction = (s: ShopInput, label = "加入") => {
+      const host = h("div", { class: "add-act" });
+      let shown = "";
+      const draw = () => {
+        const st = addState(s, state?.shops ?? [], session);
+        if (st === shown) return;
+        shown = st;
+        if (st === "add") fill(host, h("button", { class: "small primary", onclick: () => submit(s) }, label));
+        else if (st === "pending") fill(host, h("button", { class: "small primary loading", disabled: true }, label));
+        else fill(host, h("span", { class: "added-tag" }, st === "added" ? "已加入" : "已在列表"),
+          st === "added" ? h("button", { class: "small undo", "aria-label": `撤销加入${s.name}`, onclick: () => undo(s) }, "撤销") : null);
+      };
+      rows.push(draw); draw();
+      return host;
+    };
+    const shopRow = (s: ShopInput, radiusM = currentRadius) => h("div", { class: "card add-card" }, logo(s),
+      h("div", { class: "info" }, h("div", { class: "name" }, s.name), ...shopMeta(s, radiusM)), addAction(s));
+    const inRoom = (s: ShopInput) => !!state?.shops.some((x) => shopKey(x) === shopKey(s));
 
     const mine = memory.myShops().filter((s) => !inRoom(s));
-    const mineBox = mine.length ? h("div", {}, h("h2", {}, "我加过的店"), ...mine.slice(0, 20).map(shopRow)) : null;
+    if (mine.length) fill(mineBox, h("h2", {}, "我加过的店"), ...mine.slice(0, 20).map((s) => shopRow(s)));
     api("GET", `/api/rooms/${roomId}/archived`, undefined, mid).then((r) => {
-      const list = (r.shops as Shop[]).filter((s) => !inRoom(s));
-      if (list.length) fill(archivedBox, h("h2", {}, "本饭局归档过的店"), ...list.map(shopRow));
+      const mineKeys = new Set(mine.slice(0, 20).map(shopKey));
+      const list = (r.shops as Shop[]).filter((s) => !inRoom(s) && !mineKeys.has(shopKey(s)));
+      if (list.length) fill(archivedBox, h("h2", {}, "本饭局归档过的店"), ...list.map((s) => shopRow(s)));
     }).catch(() => {});
 
+    const showResults = (kw: string, used: number, pois: AmapPoi[]) => {
+      const next = nextRadius(used);
+      quick.hidden = true;
+      fill(results,
+        h("div", { class: "result-head" },
+          h("span", { class: "muted" }, pois.length ? `找到 ${pois.length} 家` : noResultHint(used, kw)),
+          addAction({ amapId: null, name: kw, address: "", lat: null, lng: null, photoUrl: null, rating: null, cost: null }, `手动添加“${kw}”`)),
+        ...pois.map((p) => shopRow({ ...p, amapId: p.amapId }, used)),
+        !pois.length && next ? h("button", { class: "small", onclick: () => { sel.value = String(next); showScope(); void doSearch(); } }, `扩大到 ${radiusKm(next)} 公里`) : null);
+    };
+    let seq = 0; // 只认最后一次搜索，慢响应不覆盖新结果
     const doSearch = async () => {
-      err.textContent = "";
       const kw = q.value.trim();
       if (!kw) return;
+      const my = ++seq;
+      note.textContent = ""; q.blur(); quick.hidden = true; body.scrollTop = 0;
       fill(results, loadingLine("搜索中…"));
+      const used = Number(sel.value);
       try {
-        const used = Number(sel.value);
         const r = await api("GET", `/api/rooms/${roomId}/search?q=${encodeURIComponent(kw)}&radius=${used}`, undefined, mid);
-        const pois = r.pois as AmapPoi[];
-        const next = nextRadius(used);
-        fill(results, 
-          ...(pois.length ? pois.map((p) => shopRow({ ...p, amapId: p.amapId }, used)) : [
-            h("div", { class: "muted" }, noResultHint(used, kw)),
-            next ? h("button", { class: "small", onclick: () => { sel.value = String(next); showScope(); void doSearch(); } }, `扩大到 ${radiusKm(next)} 公里`) : null]),
-          h("button", { class: "small", onclick: () => {
-            submit({ amapId: null, name: kw, address: "", lat: null, lng: null, photoUrl: null, rating: null, cost: null });
-          } }, `手动添加“${kw}”`));
-      } catch (e) { fill(results, ); err.textContent = (e as Error).message; }
+        if (my !== seq) return;
+        lastSearch = { kw, radius: used, pois: r.pois, center: centerKey() };
+        showResults(kw, used, r.pois);
+      } catch (e) {
+        if (my !== seq) return;
+        fill(results, h("div", { class: "err" }, (e as Error).message), h("button", { class: "small", onclick: () => void doSearch() }, "重试"));
+      }
     };
+    const syncClear = () => { clear.hidden = !q.value; };
+    q.addEventListener("input", syncClear);
+    q.addEventListener("keydown", (e) => { const k = e as KeyboardEvent; if (k.key === "Enter" && !k.isComposing) void doSearch(); });
+    clear.addEventListener("click", () => {
+      seq++; q.value = ""; lastSearch = null; note.textContent = ""; fill(results, ); quick.hidden = false; body.scrollTop = 0; syncClear(); q.focus();
+    });
+    sel.addEventListener("change", () => { showScope(); if (q.value.trim()) void doSearch(); });
 
-    fill(drawerHost, h("div", { class: "drawer" }, h("div", { class: "inner" },
-      drawerHead("加店", close),
-      h("div", { class: "search-row" }, q, sel, h("button", { class: "primary", onclick: doSearch }, "搜索")),
-      scopeHint, err, results, mineBox, archivedBox)));
-    q.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") doSearch(); });
+    fill(drawerHost, h("div", { class: "drawer add-drawer" }, h("div", { class: "inner" },
+      h("div", { class: "add-top" }, drawerHead("加店", close),
+        h("div", { class: "search-row" }, h("div", { class: "search-box" }, q, clear), sel, h("button", { class: "primary", onclick: () => void doSearch() }, "搜索")),
+        scopeHint),
+      body,
+      h("div", { class: "add-done" }, h("div", { class: "add-status" }, summary, note), h("button", { class: "primary", onclick: close }, "完成")))));
+    if (cached) { q.value = cached.kw; syncClear(); showResults(cached.kw, cached.radius, cached.pois); }
+    onState = () => {
+      for (const id of session.added.values()) if (state?.shops.some((x) => x.id === id)) session.synced.add(id);
+      for (const [key, id] of session.added) if (session.synced.has(id) && !state?.shops.some((x) => x.id === id)) session.added.delete(key); // 被同事移除
+      sync();
+    };
+    sync();
   }
 
   await poll();
   void refreshLocation().then(render);
+  if (state && memory.takeJustCreated(roomId)) openShareDrawer(undefined, undefined, true);
   setInterval(poll, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void poll(); });
 }

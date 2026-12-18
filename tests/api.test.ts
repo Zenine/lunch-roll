@@ -431,3 +431,16 @@ test("page title follows renamed room", async () => {
   const html = await (await (s as any).app.request(`/r/${r.roomId}`)).text();
   expect(html).toContain("<title>改后的名 · 饭骰</title>");
 });
+
+test("三家以上连续重 roll 不会连出同一家", async () => {
+  const s = setup({ rand: () => 0 }); // 固定随机源：不避开时每次都会是第一家
+  const r = await room(s);
+  await addShops(s, r, ["A", "B", "C"]);
+  const got: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const x = await s.call("POST", ROLL(r.roomId), { expectedRerollCount: i - 1 }, r.memberId);
+    expect(x.status).toBe(200);
+    got.push(x.json.result.shopId);
+  }
+  for (let i = 1; i < got.length; i++) expect(got[i]).not.toBe(got[i - 1]);
+});

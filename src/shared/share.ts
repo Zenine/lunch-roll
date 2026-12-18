@@ -10,3 +10,11 @@ export function inviteShareData(roomName: string, url: string) {
 export function resultShareText(shop: { name: string; address: string }, roomName: string, url: string): string {
   return `今天吃：${shop.name}（${shop.address || "手动添加"}）——来自 ${roomName} 的 roll 点 ${url}`;
 }
+
+export const roomUrl = (origin: string, roomId: string): string => `${origin}/r/${roomId}`;
+
+// 微信右上角菜单转发的是当前打开的页面，所以只在分享当前饭局时提示
+export function inviteHint(p: { inWeChat: boolean; isCurrent: boolean }): string {
+  const base = "链接即入口，拿到的人都能加入。";
+  return p.inWeChat && p.isCurrent ? `也可以点右上角“···”发送给朋友。${base}` : base;
+}

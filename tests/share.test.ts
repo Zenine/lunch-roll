@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { shareTitle, SHARE_DESC, resultShareText, inviteShareData } from "../src/shared/share";
+import { shareTitle, SHARE_DESC, resultShareText, inviteShareData, roomUrl, inviteHint } from "../src/shared/share";
 import { qrSvg } from "../src/client/qr";
 import { injectMeta } from "../src/server/page";
 import { createApp } from "../src/server/app";
@@ -61,4 +61,14 @@ test("二维码四周留足 4 格静区", () => {
   expect(Number(first[1])).toBeGreaterThanOrEqual(4);
   expect(Number(first[2])).toBe(4);
   expect(size).toBeGreaterThanOrEqual(21 + 8);
+});
+
+test("饭局链接按所选饭局生成", () => {
+  expect(roomUrl("https://lunch.example.com", "abcd1234")).toBe("https://lunch.example.com/r/abcd1234");
+});
+
+test("微信右上角转发提示只给当前饭局（菜单转发的是当前页面）", () => {
+  expect(inviteHint({ inWeChat: true, isCurrent: true })).toContain("右上角");
+  expect(inviteHint({ inWeChat: true, isCurrent: false })).not.toContain("右上角");
+  expect(inviteHint({ inWeChat: false, isCurrent: true })).not.toContain("右上角");
 });

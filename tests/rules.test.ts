@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { beijingDate, candidateShopIds, recencyWeight, pickWeighted, daysBetween } from "../src/shared/rules";
+import { beijingDate, candidateShopIds, recencyWeight, pickWeighted, daysBetween, rerollCandidates } from "../src/shared/rules";
 
 test("beijingDate crosses at UTC 16:00", () => {
   expect(beijingDate(new Date("2026-12-17T16:30:00Z"))).toBe("2026-12-18");
@@ -27,4 +27,12 @@ test("pickWeighted", () => {
   expect(pickWeighted([1, 2], [1, 0], () => 0.99)).toBe(1);
   expect(pickWeighted([1, 2], [0, 1], () => 0)).toBe(2);
   expect(pickWeighted([1, 2], [1, 1], () => 0.5)).toBe(2);
+});
+
+test("重 roll 避开刚才那家，只剩两家时不避开", () => {
+  expect(rerollCandidates([1, 2, 3], 2)).toEqual([1, 3]);
+  expect(rerollCandidates([1, 2], 2)).toEqual([1, 2]);
+  expect(rerollCandidates([1], 1)).toEqual([1]);
+  expect(rerollCandidates([1, 2, 3], null)).toEqual([1, 2, 3]); // 当天首次
+  expect(rerollCandidates([1, 2, 3], 9)).toEqual([1, 2, 3]); // 刚才那家已被排除或移除
 });
