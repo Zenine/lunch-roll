@@ -38,5 +38,5 @@ test("wrapLines 超出行数时末行加省略号且不超宽", () => {
 });
 
 test("下载文件名只含日期", () => {
-  expect(posterFileName("2026-12-17")).toBe("fanshai-2026-12-17.png");
+  expect(posterFileName("2026-12-17")).toBe("fantou-2026-12-17.png");
 });

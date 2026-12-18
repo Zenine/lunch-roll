@@ -1,5 +1,6 @@
 # CHANGELOG
-- 2026-12-18 README 与页面文案不再限定午饭和同事，结果图片文件名改为 `fanshai-日期.png`（README、`client/main.ts`、`poster-model.ts`、测试）。
+- 2026-12-18 新增数据库每日备份脚本（一致快照、校验、保留 7 份），待定项收口（`scripts/backup_db.ts`、测试、README、TODO、设计文档）。
+- 2026-12-18 README 与页面文案不再限定午饭和同事，结果图片文件名改为 `fantou-日期.png`（README、`client/main.ts`、`poster-model.ts`、测试）。
 - 2026-12-18 roll 音效调大并加限幅，锁屏或来电后可恢复，开声音时响一声确认（`client/sound.ts`、测试）。
 - 2026-12-18 加店改为连续添加：加完不关抽屉、可撤销、标出已在列表、搜索栏固定并保留上次搜索（`client/main.ts`、`add-state.ts`、`style.css`、测试、README）。
 - 2026-12-18 建好饭局后自动弹出分享面板，“分享饭局”按钮移到饭局名右侧（`client/main.ts`、`memory.ts`、`style.css`、测试、README）。

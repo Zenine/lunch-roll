@@ -49,4 +49,4 @@ export function wrapLines(text: string, maxWidth: number, measure: (s: string) =
   return kept;
 }
 
-export const posterFileName = (today: string): string => `fanshai-${today}.png`;
+export const posterFileName = (today: string): string => `fantou-${today}.png`;
