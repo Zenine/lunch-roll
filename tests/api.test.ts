@@ -22,7 +22,7 @@ function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; ti
   return { clock, call, app, db };
 }
 const shopBody = (n: string, amapId: string | null = null) => ({
-  amapId, name: n, address: "", lat: 30, lng: 120, photoUrl: null, rating: null, cost: null,
+  amapId, name: n, address: "", lat: 30.2741, lng: 120.1551, photoUrl: null, rating: null, cost: null,
 });
 async function room(s: ReturnType<typeof setup>, nick = "甲") {
   const { json } = await s.call("POST", "/api/rooms", { name: "测试局", lat: 30.274085, lng: 120.15507 });
@@ -562,4 +562,17 @@ test("分布图底图：仅成员可取，范围只收固定几档，以饭局�
   expect((await get("?outer=500", r.memberId)).status).toBe(502);
   for (let i = 0; i < 18; i++) await get("?outer=1000", r.memberId);
   expect((await get("?outer=1000", r.memberId)).status).toBe(429);
+});
+
+test("离定位超过 5 公里的店加不进来，归档后改了定位也加不回", async () => {
+  const s = setup(); const r = await room(s); const base = `/api/rooms/${r.roomId}`;
+  const far = await s.call("POST", `${base}/shops`, { ...shopBody("外地店", "F1"), lat: 31.23, lng: 121.47 }, r.memberId);
+  expect(far.status).toBe(400);
+  expect(far.json.error).toContain("5 公里");
+  const near = { ...shopBody("附近店", "N1"), lat: 30.2741, lng: 120.1551 };
+  const id = (await s.call("POST", `${base}/shops`, near, r.memberId)).json.shop.id;
+  await s.call("DELETE", `${base}/shops/${id}`, undefined, r.memberId);
+  await s.call("PATCH", `${base}/center`, { gcjLat: 31.23, gcjLng: 121.47 }, r.memberId);
+  expect((await s.call("POST", `${base}/shops`, near, r.memberId)).status).toBe(400);
+  expect((await s.call("POST", `${base}/shops`, shopBody("手动店"), r.memberId)).status).toBe(200); // 手动添加的没有位置，不受限
 });

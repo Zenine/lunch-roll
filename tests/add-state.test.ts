@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { shopKey, addState, addSummary } from "../src/client/add-state";
+import { shopKey, addState, addSummary, reusableShops } from "../src/client/add-state";
 
 const poi = { amapId: "B1", name: "老面馆" };
 const manual = { amapId: null, name: "老面馆" };
@@ -27,4 +27,11 @@ test("本次加入的店在轮询同步前仍显示已加入；被同事移除�
 test("底部汇总", () => {
   expect(addSummary(6, 0)).toBe("已有 6 家");
   expect(addSummary(6, 3)).toBe("已有 6 家，这次加了 3 家");
+});
+
+test("可加回的店：只留定位 5 公里内的，近的在前，没有位置的放最后", () => {
+  const c = { lat: 30, lng: 120 }, at = (name: string, km: number | null) => ({ amapId: name, name, lat: km === null ? null : 30 + km / 111.195, lng: km === null ? null : 120 });
+  const r = reusableShops([at("远", 5.4), at("手动", null), at("三", 3), at("外地", 160), at("一", 1), at("边上", 5.02)], c);
+  expect(r.shops.map((s) => s.name)).toEqual(["一", "三", "边上", "手动"]);
+  expect(r.tooFar.map((s) => s.name)).toEqual(["远", "外地"]);
 });

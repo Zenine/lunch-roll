@@ -481,3 +481,15 @@ button.map-pick { border: 0; border-radius: 0; background: transparent; justify-
 .map-row.on { box-shadow: inset 3px 0 0 var(--brand-deep); }
 .map-row a { color: var(--brand-ink); border-left: 1px solid #f0e7da; }
 .map-row a:active { background: var(--tint); }
+
+/* 太远的旧店：折叠，点开只看不加 */
+.far-fold { margin: 8px 0 14px; }
+.far-fold summary { display: flex; font-size: 13px; color: var(--line-ink); align-items: center; justify-content: center; gap: 4px; min-height: 40px; cursor: pointer; list-style: none; }
+.far-fold summary::-webkit-details-marker { display: none; }
+.far-fold[open] summary .ic { transform: rotate(180deg); }
+.card.too-far { background: #f3efe9; box-shadow: none; }
+.card.too-far .logo { filter: grayscale(1); opacity: .55; }
+.card.too-far .name, .card.too-far .line, .card.too-far .line.meta .rate, .card.too-far .line.meta .ic, .card.too-far .added-tag { color: #6a625a; }
+.card.too-far .dist span { background: transparent; border-color: #d0c5b6; color: #6a625a; }
+.card.too-far .far { display: none; }
+.card.too-far .added-tag { background: #e7dfd4; color: #574f47; }

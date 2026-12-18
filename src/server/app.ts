@@ -11,7 +11,7 @@ import type { createTipsClient } from "./tips";
 import { createLimiter } from "./limit";
 import { fetchPhoto, type Photo } from "./photo";
 import { injectMeta } from "./page";
-import { parseRadius } from "../shared/radius";
+import { parseRadius, tooFarToAdd } from "../shared/radius";
 import { parseMapOuter } from "../shared/map-view";
 import { wgs84ToGcj02 } from "../shared/geo";
 import { beijingDate, candidateShopIds, rerollCandidates, recencyWeight, pickWeighted } from "../shared/rules";
@@ -85,14 +85,14 @@ export function createApp(deps: Deps): Hono {
     return `${proto}://${host}`;
   };
   const indexHtml = () => Bun.file(deps.indexPath ?? "./public/index.html").text();
-  const page = async (c: Context, roomName: string | null, path: string) =>
-    c.html(injectMeta(await indexHtml(), roomName, origin(c), path));
+  const page = async (c: Context, roomName: string | null, path: string, place: string | null = null) =>
+    c.html(injectMeta(await indexHtml(), roomName, origin(c), path, place));
   app.get("/", (c) => page(c, null, "/"));
   app.get("/index.html", (c) => page(c, null, "/"));
   app.get("/r/:id", (c) => {
     const id = c.req.param("id");
     const room = /^[a-z0-9]{8}$/.test(id) ? getRoom(db, id) : null;
-    return page(c, room ? room.name : null, `/r/${id}`);
+    return page(c, room ? room.name : null, `/r/${id}`, room?.centerName ?? null);
   });
 
   const clientIp = (c: Context): string => {
@@ -288,6 +288,7 @@ export function createApp(deps: Deps): Hono {
     if (g instanceof Response) return g;
     const input = parseShop(await body(c));
     if (!input) return c.json({ error: "店铺信息不正确" }, 400);
+    if (tooFarToAdd(input, { lat: g.room.centerLat, lng: g.room.centerLng })) return c.json({ error: "离饭局定位超过 5 公里" }, 400);
     const r = addShopEx(db, g.room.id, g.memberId, input);
     return c.json({ shop: r.shop, ...(r.existed ? { existed: true } : {}), ...(r.restored ? { restored: true } : {}) });
   });

@@ -11,7 +11,7 @@ import { inviteShareData, resultShareText, shareTitle, roomUrl, inviteHint, invi
 import { shopMapUrl, spreadMap } from "./amap-link";
 import { mapRings, mapSpec, project, separate } from "../shared/map-view";
 import { formatDistance, haversineMeters } from "../shared/geo";
-import { addState, addSummary, shopKey, type AddSession } from "./add-state";
+import { addState, addSummary, reusableShops, shopKey, type AddSession } from "./add-state";
 import { posterModel, posterFileName, splitBranch } from "./poster-model";
 import { renderPoster } from "./poster";
 import { loadImage } from "./canvas";
@@ -455,22 +455,37 @@ async function renderRoom(roomId: string) {
     let dispose = () => {};
     let open = true;
     const close = () => { open = false; dispose(); if (back) back(); else fill(drawerHost, ); };
-    const text = inviteText(name, url);
-    const link: ShareData = { ...inviteShareData(name, url) };
     const inWeChat = /MicroMessenger/i.test(navigator.userAgent);
     const body = h("div", {}, loadingLine("正在生成邀请卡…"));
-    const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? h("button", { class: "second", onclick: () => nativeShare(link) }, svgSpan("ic", SVG_SHARE), "发送链接") : null];
-    const preview = h("div", { class: "invite-text" }, text);
-    const hint = h("div", { class: "muted invite-hint" }, inviteHint({ inWeChat, isCurrent: id === roomId }));
     fill(drawerHost, h("div", { class: "drawer poster-drawer" }, h("div", { class: "inner" },
       drawerHead(justCreated ? "饭局建好了，发给大家" : target ? `分享“${name}”` : "分享饭局", close), body)));
-    renderInvite({ roomName: name, nickname: memory.getNickname(), url }).then((blob) => {
+    void (async () => {
+      const place = await roomPlace(id);
       if (!open) return;
-      const pic = imageShare(blob, "fantou-invite.png", `${name} 的邀请卡，含二维码`);
-      dispose = pic.dispose;
-      fill(body, h("div", { class: "poster-cols" }, pic.img, h("div", {}, h("div", { class: "poster-tip" }, pic.tip),
-        h("div", { class: "poster-actions" }, ...pic.buttons, ...textButtons()), preview, hint)));
-    }).catch(() => { if (open) fill(body, h("div", { class: "poster-actions" }, ...textButtons()), preview, hint); }); // 画不出图也能发链接
+      const text = inviteText(name, url, place);
+      const link: ShareData = { ...inviteShareData(name, url, place) };
+      const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? h("button", { class: "second", onclick: () => nativeShare(link) }, svgSpan("ic", SVG_SHARE), "发送链接") : null];
+      const preview = h("div", { class: "invite-text" }, text);
+      const hint = h("div", { class: "muted invite-hint" }, inviteHint({ inWeChat, isCurrent: id === roomId }));
+      try {
+        const blob = await renderInvite({ roomName: name, nickname: memory.getNickname(), url, place });
+        if (!open) return;
+        const pic = imageShare(blob, "fantou-invite.png", `${name} 的邀请卡，含二维码`);
+        dispose = pic.dispose;
+        fill(body, h("div", { class: "poster-cols" }, pic.img, h("div", {}, h("div", { class: "poster-tip" }, pic.tip),
+          h("div", { class: "poster-actions" }, ...pic.buttons, ...textButtons()), preview, hint)));
+      } catch { if (open) fill(body, h("div", { class: "poster-actions" }, ...textButtons()), preview, hint); } // 画不出图也能发链接
+    })();
+  }
+
+  // 饭局定位的地名；刚建好时服务端还在查，等一两秒再取，取不到就不写
+  async function roomPlace(id: string): Promise<string | null> {
+    if (id === roomId && state?.room.center.name) return state.room.center.name;
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 700));
+      try { const name = (await api("GET", `/api/rooms/${id}`)).room.center.name; if (name) return name; } catch { return null; }
+    }
+    return null;
   }
 
   // 店铺分布：高德底图 + 三个距离圈 + 按远近编号的店；点编号或列表互相对应
@@ -702,12 +717,19 @@ async function renderRoom(roomId: string) {
       h("div", { class: "info" }, shopName(s.name), ...shopMeta(s, radiusM)), addAction(s));
     const inRoom = (s: ShopInput) => !!state?.shops.some((x) => shopKey(x) === shopKey(s));
 
-    const mine = memory.myShops().filter((s) => !inRoom(s));
-    if (mine.length) fill(mineBox, h("h2", {}, "我加过的店"), h("div", { class: "shop-grid" }, ...mine.slice(0, 20).map((s) => shopRow(s))));
+    // 旧店来自本机所有饭局或改定位之前，离当前定位超过 5 公里的折叠起来，只能看不能加
+    const pickNear = <T extends ShopInput>(list: T[]) => (currentCenter ? reusableShops(list, currentCenter) : { shops: list, tooFar: [] as T[] });
+    const oldShops = (title: string, r: { shops: ShopInput[]; tooFar: ShopInput[] }) => (r.shops.length || r.tooFar.length ? [h("h2", {}, title),
+      r.shops.length ? h("div", { class: "shop-grid" }, ...r.shops.map((s) => shopRow(s))) : null,
+      r.tooFar.length ? h("details", { class: "far-fold" }, h("summary", {}, `另有 ${r.tooFar.length} 家离这里超过 5 公里，已折叠`, svgSpan("ic", SVG_DOWN)),
+        h("div", { class: "shop-grid" }, ...r.tooFar.map((s) => h("div", { class: "card add-card too-far" }, logo(s),
+          h("div", { class: "info" }, shopName(s.name), ...shopMeta(s)), h("div", { class: "add-act" }, h("span", { class: "added-tag" }, "太远")))))) : null] : []);
+    const own = memory.myShops().filter((s) => !inRoom(s)), mineAll = pickNear(own);
+    const mine = { ...mineAll, shops: mineAll.shops.slice(0, 20) };
+    fill(mineBox, ...oldShops("我加过的店", mine));
     api("GET", `/api/rooms/${roomId}/archived`, undefined, mid).then((r) => {
-      const mineKeys = new Set(mine.slice(0, 20).map(shopKey));
-      const list = (r.shops as Shop[]).filter((s) => !inRoom(s) && !mineKeys.has(shopKey(s)));
-      if (list.length) fill(archivedBox, h("h2", {}, "本饭局归档过的店"), h("div", { class: "shop-grid" }, ...list.map((s) => shopRow(s))));
+      const rest = mineAll.shops.slice(20), mineKeys = new Set(own.filter((s) => !rest.includes(s)).map(shopKey)); // 上面已列出或已计入过远的不重复
+      fill(archivedBox, ...oldShops("本饭局归档过的店", pickNear((r.shops as Shop[]).filter((s) => !inRoom(s) && !mineKeys.has(shopKey(s))))));
     }).catch(() => {});
 
     const showResults = (kw: string, used: number, pois: AmapPoi[]) => {
@@ -798,6 +820,7 @@ function renderJoin(roomId: string): Promise<void> {
       title.textContent = r.room.name;
       info.className = "join-info";
       fill(info,
+        r.room.center.name ? h("div", {}, `定位：${r.room.center.name}附近`) : null,
         h("div", {}, r.members.length ? `已有 ${r.members.length} 人：${r.members.join("、")}` : "还没有人加入"),
         h("div", {}, rolled ? `今天已 roll 出：${rolled.name}` : "今天还没 roll"));
     }).catch((e) => { err.textContent = (e as Error).message; });

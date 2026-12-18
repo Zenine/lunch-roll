@@ -1,4 +1,6 @@
 # CHANGELOG
+- 2026-12-18 邀请卡、邀请文字、链接预览与加入页写明饭局定位（`client/invite.ts`、`share.ts`、`page.ts`、`app.ts`、`client/main.ts`、测试、README）。
+- 2026-12-18 修复加回旧店可突破 5 公里：太远的旧店折叠且不可加，其余按远近排，服务端同样拦截（`shared/radius.ts`、`add-state.ts`、`app.ts`、`client/main.ts`、测试、README）。
 - 2026-12-18 店铺卡片照片由竖图改为正方形，减少左右裁切（`style.css`）。
 - 2026-12-18 全站按钮收成主、次、弱三种并补图标与按下反馈，分布图底图清晰度翻倍（`style.css`、`client/main.ts`、`shared/map-view.ts`、`check_contrast.py`、`check_layout.py`）。
 - 2026-12-18 “地图看分布”改为本页地图，画三个距离圈并给店铺编号（`shared/map-view.ts`、`amap.ts`、`app.ts`、`client/main.ts`、测试、README）。

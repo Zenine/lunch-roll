@@ -24,12 +24,12 @@ function drawQr(c: Ctx, text: string, x: number, y: number, size: number, logo: 
   if (logo) { const s = 6.4 * u; c.drawImage(logo, x + size / 2 - s / 2, y + size / 2 - s / 2, s, s); }
 }
 
-// 邀请卡：写清是什么、哪个饭局、谁喊的，带二维码。返回 PNG，保证二维码边缘清晰
-export async function renderInvite(p: { roomName: string; nickname: string | null; url: string }): Promise<Blob> {
+// 邀请卡：写清是什么、哪个饭局、谁喊的、在哪一带，带二维码。返回 PNG，保证二维码边缘清晰
+export async function renderInvite(p: { roomName: string; nickname: string | null; url: string; place: string | null }): Promise<Blob> {
   const logo = await loadImage("/logo.svg");
   const px = measureWith(font(58, 700))(p.roomName) <= W - 96 ? 58 : 42;
   const nameLines = balancedLines(p.roomName, W - 96, measureWith(font(px, 700)), 2);
-  const QR = 372, cardW = W - CARD_X * 2, cardH = 590, H = CARD_Y + cardH + 52;
+  const QR = 372, cardW = W - CARD_X * 2, placeH = p.place ? 62 : 0, cardH = 590 + placeH, H = CARD_Y + cardH + 52;
 
   const cv = document.createElement("canvas");
   cv.width = W * SCALE; cv.height = H * SCALE;
@@ -65,15 +65,25 @@ export async function renderInvite(p: { roomName: string; nickname: string | nul
 
   c.textAlign = "center";
   c.fillStyle = INK; c.font = font(30, 700); c.fillText("长按或扫码，进来一起选", W / 2, CARD_Y + 456);
+  // 定位一行：图标加地名
+  if (p.place) {
+    const f = font(27, 600), t = wrapLines(`${p.place}附近`, cardW - 130, measureWith(f), 1)[0]!, tw = measureWith(f)(t), pw = tw + 74;
+    const px0 = (W - pw) / 2, cy = CARD_Y + 532;
+    roundRect(c, px0, cy - 25, pw, 50, 25); c.fillStyle = "#ffe3bf"; c.fill();
+    const ix = px0 + 33;
+    c.fillStyle = "#ef6c00"; c.beginPath(); c.arc(ix, cy - 4, 9.5, Math.PI * 0.86, Math.PI * 2.14); c.lineTo(ix, cy + 14); c.closePath(); c.fill();
+    c.fillStyle = "#fff"; c.beginPath(); c.arc(ix, cy - 4, 3.6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = BRAND; c.font = f; c.textBaseline = "middle"; c.textAlign = "left"; c.fillText(t, px0 + 52, cy + 1); c.textAlign = "center";
+  }
   // 三步说明
   c.font = font(24, 500); c.textBaseline = "middle";
   const steps = ["加想吃的店", "不想吃就排除", "roll 出一家"], gap = 34;
   const w = measureWith(font(24, 500)), ws = steps.map((s) => w(s) + 32);
   let x = (W - ws.reduce((a, b) => a + b, 0) - gap * 2) / 2;
   steps.forEach((s, i) => {
-    roundRect(c, x, CARD_Y + 516, ws[i]!, 42, 21); c.fillStyle = BG; c.fill();
-    c.fillStyle = BRAND; c.fillText(s, x + ws[i]! / 2, CARD_Y + 538);
-    if (i < steps.length - 1) c.fillText("›", x + ws[i]! + gap / 2, CARD_Y + 536);
+    roundRect(c, x, CARD_Y + 516 + placeH, ws[i]!, 42, 21); c.fillStyle = BG; c.fill();
+    c.fillStyle = BRAND; c.fillText(s, x + ws[i]! / 2, CARD_Y + 538 + placeH);
+    if (i < steps.length - 1) c.fillText("›", x + ws[i]! + gap / 2, CARD_Y + 536 + placeH);
     x += ws[i]! + gap;
   });
 

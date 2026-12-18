@@ -71,3 +71,11 @@ test("复制的邀请带说明，链接单独成行", () => {
   expect(t).toContain("周五聚餐");
   expect(t.split("\n").at(-1)).toBe("https://x.y/r/abcd1234"); // 紧贴中文时微信会把文字也认成链接
 });
+
+test("邀请写明定位，没有地名时不写", () => {
+  const url = "https://x.y/r/abcd1234";
+  expect(inviteText("周五聚餐", url, "西湖文化广场").split("\n")).toEqual(["【饭骰】周五聚餐", "定位：西湖文化广场附近", expect.stringContaining("点开链接"), url]);
+  expect(inviteText("周五聚餐", url, null)).not.toContain("定位");
+  expect(inviteShareData("研发部", url, "西湖文化广场").text).toBe("在西湖文化广场附近吃什么？点进来一起 roll");
+  expect(injectMeta(HTML, "研发部", "", "/", "<广场>")).toContain(`property="og:description" content="在&lt;广场&gt;附近吃什么？点进来一起 roll"`);
+});
