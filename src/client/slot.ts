@@ -1,5 +1,6 @@
 import { buildReel, reelProgress, soloOffset, SOLO_DELAY_MS, stopOffset, tickTimes } from "./reel";
 import { makeParticles, type Box } from "./confetti";
+import { splitBranch } from "./poster-model";
 import { muteButton, playTick, playDing, playPuff } from "./sound";
 
 let onMuteToggle: (m: boolean) => void = () => {};
@@ -22,7 +23,13 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
 
 function row(shop: SlotShop | null, logo: Opts["logo"]): HTMLElement {
   const r = el("div", "slot-item");
-  if (shop) r.append(logo(shop), el("div", "slot-name", shop.name));
+  if (shop) {
+    const { main, branch } = splitBranch(shop.name);
+    const text = el("div", "slot-text");
+    text.append(el("div", "slot-name", main));
+    if (branch) text.append(el("div", "slot-branch", branch));
+    r.append(logo(shop), text);
+  }
   return r;
 }
 
@@ -68,7 +75,7 @@ export function playSlot(o: Opts): Promise<void> {
     const overlay = el("div", "slot-overlay");
     const title = el("div", "slot-title", "");
     const win = el("div", "slot-window");
-    const finalText = `今天吃 ${o.winner.name}`;
+    const finalText = "今天吃这家"; // 店名已在卡片里完整显示，不再重复
     let raf = 0, tickTimer = 0, stopConfetti: (() => void) | null = null, closable = false;
     const close = () => {
       cancelAnimationFrame(raf);

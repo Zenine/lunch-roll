@@ -15,3 +15,8 @@ test("manual shop without coords shows nothing", () => {
   expect(distanceTag({ lat: null, lng: null }, null, center)).toBeNull();
   expect(distanceTag({ lat: null, lng: null }, { lat: 30, lng: 120 }, center)).toBeNull();
 });
+
+test("知道定位地名时直接写地名，过长截断", () => {
+  expect(distanceTag(shop, null, { ...center, name: "西湖文化广场" })).toMatch(/^距西湖文化广场 \d/);
+  expect(distanceTag(shop, null, { ...center, name: "一二三四五六七八九十甲乙丙丁" })).toMatch(/^距一二三四五六七八九十甲… \d/);
+});

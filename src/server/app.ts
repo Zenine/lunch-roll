@@ -12,6 +12,7 @@ import { createLimiter } from "./limit";
 import { fetchPhoto, type Photo } from "./photo";
 import { injectMeta } from "./page";
 import { parseRadius } from "../shared/radius";
+import { parseMapOuter } from "../shared/map-view";
 import { wgs84ToGcj02 } from "../shared/geo";
 import { beijingDate, candidateShopIds, rerollCandidates, recencyWeight, pickWeighted } from "../shared/rules";
 
@@ -25,6 +26,7 @@ export type Deps = {
   indexPath?: string; // 前端入口 html，默认 ./public/index.html
   photo?: (url: string) => Promise<Photo | null>; // 取店铺照片，测试时注入
   place?: (lat: number, lng: number) => Promise<string | null>; // 坐标（GCJ-02）查地名
+  staticMap?: (center: { lat: number; lng: number }, outer: number) => Promise<Photo | null>; // 分布图底图
   publicOrigin?: string; // 对外地址（如 https://lunch.example.com），不设则按请求头推断
 };
 
@@ -106,6 +108,7 @@ export function createApp(deps: Deps): Hono {
     search: createLimiter({ limit: 30, windowMs: 60_000 }),
     tips: createLimiter({ limit: 20, windowMs: 60_000 }),
     photo: createLimiter({ limit: 30, windowMs: 60_000 }),
+    map: createLimiter({ limit: 20, windowMs: 60_000 }),
   };
   let lastSweep = now().getTime();
   // 超限返回 429 响应，否则返回 null；顺带定期清理过期计数
@@ -301,6 +304,20 @@ export function createApp(deps: Deps): Hono {
     if (!photo) return c.json({ error: "照片取不到" }, 502);
     return new Response(photo.bytes as unknown as BodyInit, { headers: {
       "Content-Type": photo.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400",
+    } });
+  });
+
+  app.get("/api/rooms/:id/map", async (c) => {
+    const g = guard(c);
+    if (g instanceof Response) return g;
+    const outer = parseMapOuter(c.req.query("outer"));
+    if (outer === null) return c.json({ error: "参数不正确" }, 400);
+    const over = ipLimit(c, "map");
+    if (over) return over;
+    const img = await deps.staticMap?.({ lat: g.room.centerLat, lng: g.room.centerLng }, outer);
+    if (!img) return c.json({ error: "地图服务暂时不可用" }, 502);
+    return new Response(img.bytes as unknown as BodyInit, { headers: {
+      "Content-Type": img.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", // 定位可能被更改
     } });
   });
 

@@ -44,6 +44,28 @@ JS = """() => {
   return { els: out, sw: document.documentElement.scrollWidth, iw: innerWidth };
 }"""
 
+# 对齐：同一行的控件等高且中线一致；同组店铺卡片一样大；顶部两行最右按钮左右都对齐
+ALIGN = """() => {
+  const out = [], box = e => e.getBoundingClientRect(), name = e => (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 8);
+  const vis = e => { const b = box(e); return b.width > 1 && b.height > 1; }, spread = a => Math.max(...a) - Math.min(...a);
+  const root = document.querySelector('.slot-overlay, .drawer .inner') || document.querySelector('#app');
+  for (const p of root.querySelectorAll('*')) {
+    const cs = getComputedStyle(p); if (cs.display !== 'flex' || cs.flexDirection === 'column') continue;
+    const lines = {};
+    for (const e of p.children) if (vis(e) && e.matches('button:not(.clear-btn):not(.icon-btn):not(.link-btn), a.btn-link, select, input, .search-box')) (lines[Math.round((box(e).top + box(e).bottom) / 24)] ??= []).push(e);
+    for (const l of Object.values(lines)) if (l.length > 1 && (spread(l.map(e => box(e).height)) > 1 || spread(l.map(e => box(e).top)) > 1)) out.push('同行不齐：' + l.map(e => name(e) + ' ' + Math.round(box(e).height)).join('、'));
+  }
+  for (const g of root.querySelectorAll('.shop-grid')) {
+    const c = [...g.children].filter(vis);
+    if (c.length > 1 && (spread(c.map(e => box(e).width)) > 1 || spread(c.map(e => box(e).height)) > 1)) out.push('店铺卡片大小不一：' + c.map(e => Math.round(box(e).width) + '×' + Math.round(box(e).height)).join('、'));
+  }
+  for (const b of root.querySelectorAll('.dist-tag b')) if (b.scrollWidth > b.clientWidth + 1 || box(b).right > box(b.closest('.dist')).right + 1) out.push('距离数字被截断：' + b.textContent);
+  if (innerWidth >= 375) for (const i of root.querySelectorAll('.dist-tag i')) if (i.scrollWidth > i.clientWidth + 1 && i.textContent.length <= 7) out.push('距离地名被截断：' + i.textContent);
+  const nav = root.querySelector('.top-nav button:last-child'), share = root.querySelector('.share-room');
+  if (nav && share && (Math.abs(box(nav).left - box(share).left) > 1 || Math.abs(box(nav).right - box(share).right) > 1)) out.push('顶部按钮与分享饭局不对齐');
+  return out;
+}"""
+
 def check(pg, state, w, need=()):
     r = pg.evaluate(JS)
     pg.screenshot(path=f"{OUT}/layout-{state}-{w}.png")
@@ -57,6 +79,7 @@ def check(pg, state, w, need=()):
             if {els[i]["t"], els[j]["t"]} == {"店名", "清空"}: continue  # 清空按钮就在输入框内
             if inter(els[i], els[j]): fails.append(f"{state}-{w}: “{els[i]['t']}” 与 “{els[j]['t']}” 重叠")
         if els[i]["right"] > r["iw"] + 0.5: fails.append(f"{state}-{w}: “{els[i]['t']}” 超出右侧")
+    for x in pg.evaluate(ALIGN): fails.append(f"{state}-{w}: {x}")
     print(f"{state}-{w}: scrollWidth={r['sw']}/{r['iw']} 元素 {len(els)} 个：{names}")
     return r
 
@@ -71,8 +94,8 @@ with sync_playwright() as p:
                 % (json.dumps(json.dumps([LONG])), room, json.dumps(json.dumps(mid)), json.dumps(json.dumps([{"id": room, "name": "布局测试"}]))))
             return c
         ctx = new(); pg = ctx.new_page()
-        pg.goto(BASE + "/"); pg.wait_for_selector(".brand")
-        check(pg, "home", w, ["饭骰"])
+        pg.goto(BASE + "/"); pg.wait_for_selector(".hero")
+        check(pg, "home", w, ["用我的位置建饭局", "查找"])
         pg.goto(f"{BASE}/r/{room}"); pg.wait_for_selector(".bar button")
         pg.wait_for_selector(".card")
         check(pg, "room", w, ["新开饭局", "我的饭局", "分享饭局", "改名", "加店", "roll"])
@@ -84,14 +107,14 @@ with sync_playwright() as p:
         if mu["gap"] < 8: fails.append(f"overlay-{w}: 静音与跳过间距 {mu['gap']:.1f} < 8")
         pg.click(".slot-skip"); pg.wait_for_selector(".slot-overlay", state="detached")
         # 加店抽屉
-        if w >= 900: assert pg.evaluate("() => getComputedStyle(document.querySelector('.room-main')).gridTemplateColumns.split(' ').length") == 2, "双栏未生效"
+        if w >= 900: assert pg.evaluate("() => getComputedStyle(document.querySelector('.room-main .shop-grid')).gridTemplateColumns.split(' ').length") == 2, "双栏未生效"
         pg.click(".bar >> text=加店")
         pg.wait_for_selector(".drawer")
         if w >= 720:
             ib = pg.evaluate("() => { const r = document.querySelector('.drawer .inner').getBoundingClientRect(); return [r.width, r.height / innerHeight]; }")
             if ib[0] > 681 or ib[1] > 0.83: fails.append(f"drawer-{w}: 弹窗尺寸 {ib}")
         pg.fill(".drawer .search-row input", "面")
-        pg.click(".drawer .search-row button.primary")
+        pg.click(".drawer .search-row .search-btn")
         try:
             pg.wait_for_selector(".drawer .results .card", timeout=15000)
         except Exception:

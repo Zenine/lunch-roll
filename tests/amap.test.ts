@@ -126,3 +126,22 @@ test("坐标查地名：先取所在地块，再取路名门牌，去掉括号�
   expect(await mk({}, "0").placeName(30, 120)).toBeNull();
   expect(await createAmapClient({ key: "k", fetchImpl: (async () => { throw new Error("x"); }) as any }).placeName(30, 120)).toBeNull();
 });
+
+test("静态底图：一小时内同一位置只取一次，高德报错时返回空且不缓存", async () => {
+  const calls: URL[] = []; let bad = true; const now = { t: 0 };
+  const client = createAmapClient({ key: "SECRETKEY", now: () => now.t, fetchImpl: (async (u: any) => {
+    calls.push(new URL(String(u)));
+    return bad ? new Response("{}", { headers: { "content-type": "application/json" } }) : new Response(new Uint8Array(9), { headers: { "content-type": "image/png;charset=UTF-8" } });
+  }) as any });
+  expect(await client.staticMap(center, 1000)).toBeNull();
+  bad = false;
+  expect((await client.staticMap(center, 1000))?.type).toBe("image/png");
+  await client.staticMap(center, 1000);
+  expect(calls.length).toBe(2);
+  expect(calls[1]!.pathname).toBe("/v3/staticmap");
+  expect(calls[1]!.searchParams.get("location")).toBe("120.150000,30.270000");
+  expect(calls[1]!.searchParams.get("scale")).toBe("2");
+  now.t = 61 * 60_000;
+  await client.staticMap(center, 1000);
+  expect(calls.length).toBe(3);
+});

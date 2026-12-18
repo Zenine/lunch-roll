@@ -1,5 +1,5 @@
 // 结果图片与邀请卡共用的画布工具
-export const BG = "#fff3e0", INK = "#1f1f1c", BRAND = "#b54200";
+export const BG = "#fff3e0", INK = "#1f1f1c", BRAND = "#a83c00";
 const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
 export const font = (px: number, weight = 400) => `${weight} ${px}px ${FONT}`;
 export type Ctx = CanvasRenderingContext2D;

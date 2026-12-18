@@ -1,4 +1,6 @@
 import { beijingDate } from "../shared/rules";
+import { mapSpec } from "../shared/map-view";
+import { fetchPhoto, type Photo } from "./photo";
 
 export type AmapPoi = {
   amapId: string; name: string; address: string; lat: number; lng: number;
@@ -15,6 +17,8 @@ const CACHE_MS = 10 * 60_000;
 const WINDOW_MS = 60_000;
 const PER_ROOM_PER_WINDOW = 20;
 const CACHE_MAX = 1000;
+const MAP_CACHE_MS = 60 * 60_000;
+const MAP_CACHE_MAX = 20; // 每张约 0.5–1.5 MB，控制内存
 
 function num(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -49,11 +53,13 @@ export function createAmapClient(opts: {
   const cache = new Map<string, { at: number; pois: AmapPoi[] }>();
   const hits = new Map<string, number[]>();
   const timeoutMs = opts.timeoutMs ?? 5000;
+  const maps = new Map<string, { at: number; img: Photo }>();
   let day = "", dayCount = 0;
 
   const sweep = () => {
     const t = now();
     for (const [k, v] of cache) if (t - v.at > CACHE_MS) cache.delete(k);
+    for (const [k, v] of maps) if (t - v.at > MAP_CACHE_MS) maps.delete(k);
     for (const [k, v] of hits) if (!v.some((x) => t - x < WINDOW_MS)) hits.delete(k);
   };
 
@@ -101,6 +107,24 @@ export function createAmapClient(opts: {
       }
       cache.set(ck, { at: t, pois });
       return pois;
+    },
+    // 以定位点为中心的底图，外圈 outer 米完整落在图内；取不到返回 null
+    async staticMap(center: { lat: number; lng: number }, outer: number): Promise<Photo | null> {
+      const t = now(), loc = `${center.lng.toFixed(6)},${center.lat.toFixed(6)}`, ck = `${loc}|${outer}`;
+      const c = maps.get(ck);
+      if (c && t - c.at <= MAP_CACHE_MS) return c.img;
+      const d = beijingDate(new Date(t));
+      if (d !== day) { day = d; dayCount = 0; }
+      if (dayCount >= dailyLimit) return null;
+      dayCount++;
+      const { zoom, size } = mapSpec(center.lat, outer);
+      const url = new URL("https://restapi.amap.com/v3/staticmap");
+      for (const [k, v] of Object.entries({ key: opts.key, location: loc, zoom: String(zoom), size: `${size}*${size}`, scale: "2" })) url.searchParams.set(k, v);
+      const img = await fetchPhoto(String(url), { fetchImpl, timeoutMs }); // 出错时高德返回 JSON，这里会得到 null
+      if (!img) return null;
+      while (maps.size >= MAP_CACHE_MAX) maps.delete(maps.keys().next().value!);
+      maps.set(ck, { at: t, img });
+      return img;
     },
     // 坐标（GCJ-02）查地名：所在楼宇或园区 → 路名门牌 → 最近地点；查不到返回 null
     async placeName(lat: number, lng: number): Promise<string | null> {

@@ -3,13 +3,13 @@ import { createApp } from "../src/server/app";
 import { openDb, purgeIdleMembers } from "../src/server/db";
 import { AmapError } from "../src/server/amap";
 
-function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; tips?: any; photo?: any; place?: any } = {}) {
+function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; tips?: any; photo?: any; place?: any; staticMap?: any } = {}) {
   const clock = { t: new Date("2026-12-17T04:00:00Z") };
   const db = openDb(":memory:");
   const amap = opts.amap ?? {
     searchAround: async () => [{ amapId: "B1", name: "面馆", address: "x", lat: 30, lng: 120, photoUrl: null, rating: null, cost: null }],
   };
-  const app = createApp({ db, amap, tips: opts.tips, photo: opts.photo, place: opts.place, now: () => clock.t, rand: opts.rand ?? (() => 0), trustProxy: opts.trustProxy });
+  const app = createApp({ db, amap, tips: opts.tips, photo: opts.photo, place: opts.place, staticMap: opts.staticMap, now: () => clock.t, rand: opts.rand ?? (() => 0), trustProxy: opts.trustProxy });
   const call = async (method: string, path: string, body?: unknown, member?: string, ip?: string) => {
     const res = await app.request(path, {
       method,
@@ -544,4 +544,22 @@ test("30 天没打开过的成员移出，打开过的留下", async () => {
   }
   expect(purgeIdleMembers(s.db, s.clock.t)).toBe(1);
   expect((await s.call("GET", `/api/rooms/${r.roomId}`, undefined, r.memberId)).json.members).toEqual(["常来"]);
+});
+
+test("分布图底图：仅成员可取，范围只收固定几档，以饭局定位为中心", async () => {
+  const got: any[] = [];
+  const s = setup({ staticMap: async (c: any, outer: number) => { got.push([c, outer]); return outer === 500 ? null : { type: "image/png", bytes: new Uint8Array([1, 2]) }; } });
+  const r = await room(s);
+  const get = (q: string, mid?: string) => s.app.request(`/api/rooms/${r.roomId}/map${q}`, { headers: mid ? { "X-Member-Id": mid } : {} });
+  expect((await get("?outer=1000")).status).toBe(403);
+  expect((await get("?outer=1234", r.memberId)).status).toBe(400);
+  expect(got.length).toBe(0);
+  const ok = await get("?outer=1000", r.memberId);
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("content-type")).toBe("image/png");
+  const center = (await s.call("GET", `/api/rooms/${r.roomId}`, undefined, r.memberId)).json.room.center;
+  expect(got[0]).toEqual([{ lat: center.lat, lng: center.lng }, 1000]);
+  expect((await get("?outer=500", r.memberId)).status).toBe(502);
+  for (let i = 0; i < 18; i++) await get("?outer=1000", r.memberId);
+  expect((await get("?outer=1000", r.memberId)).status).toBe(429);
 });

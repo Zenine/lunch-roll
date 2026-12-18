@@ -8,8 +8,11 @@ import { playSlot, setMuteToggleHandler } from "./slot";
 import { initMuted, installUnlock } from "./sound";
 import { seenKey, shouldPlayResult } from "./reel";
 import { inviteShareData, resultShareText, shareTitle, roomUrl, inviteHint, inviteText } from "../shared/share";
+import { shopMapUrl, spreadMap } from "./amap-link";
+import { mapRings, mapSpec, project, separate } from "../shared/map-view";
+import { formatDistance, haversineMeters } from "../shared/geo";
 import { addState, addSummary, shopKey, type AddSession } from "./add-state";
-import { posterModel, posterFileName } from "./poster-model";
+import { posterModel, posterFileName, splitBranch } from "./poster-model";
 import { renderPoster } from "./poster";
 import { loadImage } from "./canvas";
 import type { ShopInput, Shop } from "../server/db";
@@ -68,7 +71,7 @@ function refreshLocation(): Promise<void> {
 }
 
 // 当前饭局定位点（GCJ-02），无本机定位时用来显示“距定位点”
-let currentCenter: { lat: number; lng: number } | null = null;
+let currentCenter: { lat: number; lng: number; name?: string | null } | null = null;
 let currentRadius = 2000;
 
 function logo(s: { name: string; photoUrl: string | null }): HTMLElement {
@@ -80,27 +83,37 @@ function logo(s: { name: string; photoUrl: string | null }): HTMLElement {
   return img;
 }
 
-function shopMeta(s: { address: string; rating: number | null; cost: number | null; lat: number | null; lng: number | null }, radiusM = currentRadius): HTMLElement[] {
-  const bits: string[] = [];
-  if (s.rating !== null) bits.push(`评分 ${s.rating}`);
-  if (s.cost !== null) bits.push(`人均 ${s.cost} 元`);
-  if (s.lat === null || s.lng === null) bits.push("手动添加·无位置");
-  else {
-    const d = distanceTag(s, memory.getLocation(), currentCenter);
-    if (d) bits.push(d);
-    if (isFarShop(s, currentCenter, radiusM)) bits.push("较远");
-  }
+// 店名一行（过长省略，悬停可看全名），分店并到地址行，让每张卡片行数一致
+function shopName(name: string): HTMLElement {
+  return h("div", { class: "name one-line", title: name }, splitBranch(name).main);
+}
+function shopMeta(s: { name: string; address: string; rating: number | null; cost: number | null; lat: number | null; lng: number | null }, radiusM = currentRadius, last?: HTMLElement | null, linkMap = false): HTMLElement[] {
+  const bits: HTMLElement[] = [];
+  if (s.rating !== null) bits.push(h("span", { class: "rate", "aria-label": `评分 ${s.rating}` }, svgSpan("ic", SVG_STAR), String(s.rating)));
+  if (s.cost !== null) bits.push(h("span", {}, "人均 ", h("b", {}, `¥${s.cost}`)));
+  if (s.lat === null || s.lng === null) bits.push(h("span", { class: "manual" }, svgSpan("ic", SVG_EDIT), "手动添加"));
   const out: HTMLElement[] = [];
-  if (bits.length) out.push(h("div", { class: "line meta" }, bits.join(" · ")));
-  if (s.address) out.push(h("div", { class: "line" }, s.address));
+  if (bits.length) out.push(h("div", { class: "line meta" }, ...bits));
+  // 距离单独一行高亮，写明从哪里算
+  const d = distanceTag(s, memory.getLocation(), currentCenter);
+  if (d) out.push(h("div", { class: "dist" }, h("span", { class: "dist-tag", title: d }, h("i", {}, d.slice(0, d.lastIndexOf(" "))), h("b", {}, d.slice(d.lastIndexOf(" ") + 1))), isFarShop(s, currentCenter, radiusM) ? h("span", { class: "far" }, "较远") : null));
+  const place = [splitBranch(s.name).branch, s.address].filter(Boolean).join(" · ");
+  if (last) out.push(last); // 被排除时，最后一行换成谁不想吃
+  else {
+    // 地址点开高德地图；加店列表里不做链接，免得误点离开、丢了正在加的进度
+    const url = linkMap ? shopMapUrl(s, OPEN_APP) : null;
+    const text = place || (url ? "在地图上看" : "");
+    if (url) out.push(h("a", { class: "line addr-line", href: url, target: "_blank", rel: "noopener noreferrer", title: `${text}（在高德地图打开）` }, svgSpan("ic", SVG_MAP), h("span", {}, text), svgSpan("ic go", SVG_GO)));
+    else if (text) out.push(h("div", { class: "line addr-line", title: text }, svgSpan("ic", SVG_MAP), h("span", {}, text)));
+  }
   return out;
 }
 
 // 地址或地标输入框：调用服务端高德输入提示，选中候选即得 GCJ-02 坐标
 type Tip = { name: string; address: string; gcjLat: number; gcjLng: number };
 function addressPicker(onPick: (t: Tip) => void): HTMLElement {
-  const box = h("div", { class: "panel" });
-  const input = h("input", { type: "text", placeholder: "输入地址或地标，如：西湖文化广场", maxlength: 50 }) as HTMLInputElement;
+  const box = h("div", { class: "addr" });
+  const input = h("input", { type: "text", "aria-label": "地址或地标", placeholder: "如：西湖文化广场", maxlength: 50 }) as HTMLInputElement;
   const list = h("div");
   const search = async () => {
     const kw = input.value.trim();
@@ -111,12 +124,12 @@ function addressPicker(onPick: (t: Tip) => void): HTMLElement {
       const tips = r.tips as Tip[];
       fill(list, ...(tips.length ? tips.map((t) => h("div", { class: "sub-row" }, h("div", { class: "info" },
         h("div", { class: "name" }, t.name), t.address ? h("div", { class: "line" }, t.address) : null,
-        h("div", { class: "actions" }, h("button", { class: "small primary", onclick: () => onPick(t) }, "选这里")))))
+        h("div", { class: "actions" }, h("button", { class: "second", onclick: () => onPick(t) }, "选这里")))))
         : [h("div", { class: "muted" }, "没找到，换个关键词试试")]));
     } catch (e) { fill(list, h("div", { class: "err" }, (e as Error).message)); }
   };
   input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") search(); });
-  fill(box, h("div", { class: "row" }, input, h("button", { onclick: search }, "查找")), list);
+  fill(box, h("div", { class: "row" }, input, h("button", { class: "second", onclick: search }, "查找")), list);
   return box;
 }
 
@@ -132,9 +145,28 @@ async function nativeShare(data: ShareData) {
 }
 
 function drawerHead(title: string, close: () => void): HTMLElement {
-  return h("div", { class: "row drawer-head" }, h("h1", { style: "flex:1" }, title), h("button", { onclick: close }, "关闭"));
+  return h("div", { class: "row drawer-head" }, h("h1", { style: "flex:1" }, title), h("button", { class: "close", onclick: close }, svgSpan("ic", SVG_X), "关闭"));
 }
 const SVG_EMPTY = '<svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="#ef6c00" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 22h34c0 9-7 16-17 16S7 31 7 22Z"/><path d="M15 42h18"/><path d="M17 14c0-3 3-3 3-6M25 14c0-3 3-3 3-6M33 14c0-3 3-3 3-6"/></svg>';
+// 店铺卡片图标：线条统一 2px，颜色跟随文字
+const icon = (body: string, fill = "none") => `<svg viewBox="0 0 24 24" width="14" height="14" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const SVG_STAR = icon('<path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8Z"/>', "currentColor");
+const SVG_MAP = icon('<path d="M12 21s7-6.200 7-11a7 7 0 1 0-14 0c0 4.800 7 11 7 11Z"/><circle cx="12" cy="10" r="2.500"/>');
+const SVG_GO = icon('<path d="m9 6 6 6-6 6"/>');
+const SVG_MAPS = icon('<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z"/><path d="M9 3v15M15 6v15"/>');
+// 微信里唤不起高德 App，直接看网页版；其它手机浏览器尝试唤起
+const OPEN_APP = !/MicroMessenger/i.test(navigator.userAgent);
+const SVG_PLUS = icon('<path d="M12 5v14M5 12h14"/>');
+const SVG_X = icon('<path d="M6 6l12 12M18 6 6 18"/>');
+const SVG_DOWN = icon('<path d="m6 9 6 6 6-6"/>');
+const SVG_CHECK = icon('<path d="m5 12.500 4.500 4.500L19 7.500"/>');
+const SVG_PIC = icon('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5.500-5.500 3.500 3.500 2.500-2.500L20 18"/>');
+const SVG_SAVE = icon('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>');
+const SVG_COPY = icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1"/>');
+const SVG_BAN = icon('<circle cx="12" cy="12" r="9"/><path d="m5.700 5.700 12.600 12.600"/>');
+const SVG_UNDO = icon('<path d="M4 9h10a6 6 0 0 1 0 12H9"/><path d="M8 5 4 9l4 4"/>');
+const SVG_TRASH = icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>');
+const SVG_EDIT = icon('<path d="M16.500 3.500a2.100 2.100 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
 const SVG_PIN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ef6c00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 const SVG_SHARE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
 const SVG_CHEVRON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -163,7 +195,7 @@ function renderHome() {
       location.href = `/r/${r.roomId}`;
     } catch (e) { err.textContent = (e as Error).message; create.disabled = false; }
   };
-  const showAddress = () => fill(addrHost, h("div", { class: "muted" }, "或输入地址或地标，在那附近找店"),
+  const showAddress = () => fill(addrHost, h("div", { class: "or" }, "或输入地址，在那附近找店"),
     addressPicker((t) => { err.textContent = ""; if (!name.value.trim()) { err.textContent = "请先填饭局名称"; return; } void make({ gcjLat: t.gcjLat, gcjLng: t.gcjLng, placeName: t.name }); }));
   create.addEventListener("click", async () => {
     err.textContent = "";
@@ -176,13 +208,14 @@ function renderHome() {
   });
   showAddress();
   const rooms = memory.rooms();
-  fill(app, 
-    brand(),
-    h("div", { class: "muted" }, "建一个饭局，把链接发给大家，一起选店、排除、roll。"),
-    name, create, err, addrHost,
+  fill(app, h("div", { class: "narrow" },
+    h("div", { class: "hero" },
+      h("img", { src: "/logo.svg", alt: "", width: "64", height: "64" }),
+      h("h1", {}, "饭骰"),
+      h("p", {}, h("span", {}, "建一个饭局，把链接发给大家，"), h("span", {}, "一起选店、排除、roll。"))),
+    h("div", { class: "form-card" }, name, create, err, addrHost),
     rooms.length ? h("h2", {}, "我加入过的饭局") : null,
-    ...rooms.map((r) => h("a", { class: "card link-card", href: `/r/${r.id}` }, h("span", { class: "link-name" }, r.name), svgSpan("chev", SVG_CHEVRON))),
-  );
+    ...rooms.map((r) => h("a", { class: "card link-card", href: `/r/${r.id}` }, h("span", { class: "link-name" }, r.name), svgSpan("chev", SVG_CHEVRON)))));
 }
 
 function brand(): HTMLElement {
@@ -206,8 +239,10 @@ async function renderRoom(roomId: string) {
   const main = h("div", { class: "room-main" }, skeleton());
   const bar = h("div", { class: "bar" });
   const drawerHost = h("div");
-  const topBar = h("div", { class: "row toolbar" });
-  fill(app, brand(), topBar, main, bar, drawerHost);
+  const topBar = h("div", { class: "top-nav" });
+  const head = brand();
+  head.append(topBar); // 导航和品牌同一行
+  fill(app, head, main, bar, drawerHost);
   let state: RoomState | null = null;
   let busy = false;
   let rolling = false; // 等待 roll 接口返回
@@ -262,42 +297,47 @@ async function renderRoom(roomId: string) {
     fill(main, 
       h("div", { class: "title-row" }, h("h1", {}, s.room.name),
         h("button", { class: "icon-btn", "aria-label": "改名", title: "改名", onclick: () => openRenameDrawer() }, pencilIcon()),
-        h("button", { class: "small tint share-room", onclick: () => openShareDrawer() }, svgSpan("share-icon", SVG_SHARE), "分享饭局")),
-      h("div", { class: "muted members" }, `${s.today} · ${s.members.length} 人：${s.members.map((n, i) => (i === s.me ? `${n}（我）` : n)).join("、")}`,
-        h("button", { class: "link-btn", onclick: () => openNicknameDrawer() }, "改我的名字")),
+        h("button", { class: "second share-room", onclick: () => openShareDrawer() }, svgSpan("share-icon", SVG_SHARE), "分享饭局")),
+      h("div", { class: "muted members" }, `${s.today} · ${s.members.length} 人：`,
+        // 自己排最前，名字本身可点，点了就改
+        h("button", { class: "link-btn me-btn", "aria-label": `${s.members[s.me]}（我），点击改名`, onclick: () => openNicknameDrawer() }, h("span", {}, `${s.members[s.me]}（我）`), pencilIcon()),
+        s.members.filter((_, i) => i !== s.me).map((n) => `、${n}`).join("")),
       age ? h("div", { class: "muted" }, age) : null,
-      h("div", { class: "place" }, svgSpan("pin", SVG_PIN), h("span", { class: "place-name" }, `定位：${s.room.center.name ?? "建局时的位置"}`),
+      h("div", { class: "place" }, svgSpan("pin", SVG_PIN), h("span", { class: "place-name" }, "定位 ", h("b", {}, s.room.center.name ?? "建局时的位置")),
         h("button", { class: "link-btn", onclick: () => openCenterDrawer() }, "更改"),
-        h("button", { class: "small radius-btn", onclick: () => openRadiusDrawer() }, `默认半径 ${radiusKm(s.room.radiusM)} 公里`)),
+        h("button", { class: "radius-btn", onclick: () => openRadiusDrawer() }, `周边 ${radiusKm(s.room.radiusM)} 公里`, svgSpan("ic", SVG_DOWN))),
       resShop && s.result ? h("div", { class: "result" },
-        h("div", { class: "label" }, `今天吃这家（${s.result.rolledBy} roll 的，今天已 roll ${s.result.rerollCount + 1} 次）`),
+        h("div", { class: "result-top" }, h("span", { class: "label" }, "今天吃这家"), h("span", {}, `${s.result.rolledBy} roll 的，今天已 roll ${s.result.rerollCount + 1} 次`)),
         h("div", { class: "card", style: "margin:0" }, logo(resShop), h("div", { class: "info" },
-          h("div", { class: "name" }, resShop.name), ...shopMeta(resShop))),
+          h("div", { class: "name" }, splitBranch(resShop.name).main), ...shopMeta(resShop, currentRadius, null, true))),
         h("div", { class: "result-share" }, posterButton(resShop, s), shareResultButton(resShop, s.room.name))) : null,
-      h("h2", {}, `候选店铺（${cands.length}/${s.shops.length}）`),
+      h("h2", { class: "list-head" }, "候选店铺",
+        s.shops.length ? h("span", { class: "count" }, cands.length === s.shops.length ? `${cands.length} 家` : `${cands.length} 家可选，${s.shops.length - cands.length} 家被排除`) : null,
+        cands.some((x) => x.lat !== null && x.lng !== null) ? h("button", { class: "second map-link", onclick: () => openMapDrawer() }, svgSpan("ic", SVG_MAPS), "地图看分布") : null),
       s.shops.length === 0 ? emptyShops() : null,
-      ...s.shops.map((shop) => {
+      s.shops.length ? h("div", { class: "shop-grid" }, ...s.shops.map((shop) => {
         const out = s.excluded.includes(shop.id);
         const mine = s.myExcluded.includes(shop.id);
         const who = s.excludedBy[shop.id] ?? [];
-        return h("div", { class: "card" + (out ? " excluded" : "") }, logo(shop), h("div", { class: "info" },
-          h("div", { class: "name" }, shop.name),
-          ...shopMeta(shop),
-          who.length ? h("div", { class: "tags" }, ...who.map((n) => h("span", { class: "tag" }, `${n} 不想吃`))) : null,
-          h("div", { class: "actions" },
-            h("button", { class: "small", onclick: () => act(() => mine
+        const today = s.result?.shopId === shop.id;
+        return h("div", { class: "card" + (out ? " excluded" : "") + (today ? " today" : "") },
+          h("div", { class: "pic" }, logo(shop), today ? h("span", { class: "ribbon" }, "今天吃") : null), h("div", { class: "info" },
+          shopName(shop.name),
+          ...shopMeta(shop, currentRadius, who.length ? h("div", { class: "tags" }, h("span", { class: "tag", title: who.join("、") }, svgSpan("ic", SVG_BAN), h("span", {}, `${who.join("、")} 不想吃`))) : null, true)),
+          h("div", { class: "actions side" },
+            h("button", { class: mine ? "on" : "", onclick: () => act(() => mine
               ? api("DELETE", `/api/rooms/${roomId}/exclude/${shop.id}`, undefined, mid)
-              : api("POST", `/api/rooms/${roomId}/exclude`, { shopId: shop.id }, mid)) }, mine ? "取消排除" : "排除"),
-            h("button", { class: "small ghost-danger", onclick: () => { if (confirm(`从饭局移除“${shop.name}”？`)) act(() => api("DELETE", `/api/rooms/${roomId}/shops/${shop.id}`, undefined, mid)); } }, "移除"))));
-      }),
+              : api("POST", `/api/rooms/${roomId}/exclude`, { shopId: shop.id }, mid)) }, svgSpan("ic", mine ? SVG_UNDO : SVG_BAN), mine ? "恢复" : "排除"),
+            h("button", { class: "remove", onclick: () => { if (confirm(`从饭局移除“${shop.name}”？`)) act(() => api("DELETE", `/api/rooms/${roomId}/shops/${shop.id}`, undefined, mid)); } }, svgSpan("ic", SVG_TRASH), "移除")));
+      })) : null,
     );
 
     const rollBtn = h("button", { class: "primary" + (rolling ? " loading" : ""), disabled: cands.length === 0 || animating, onclick: () => void doRoll() },
       cands.length === 0 ? "没有可 roll 的店" : s.result ? "重 roll" : "roll 一下");
-    fill(bar, h("button", { onclick: () => openDrawer() }, "加店"), rollBtn);
+    fill(bar, h("button", { class: "second", onclick: () => openDrawer() }, svgSpan("ic", SVG_PLUS), "加店"), rollBtn);
     fill(topBar,
-      h("button", { class: "small outline", onclick: () => { location.href = "/"; } }, "新开饭局"),
-      h("button", { class: "small outline", onclick: () => openRoomsDrawer() }, "我的饭局"));
+      h("button", { onclick: () => { location.href = "/"; } }, "新开饭局"),
+      h("button", { onclick: () => openRoomsDrawer() }, "我的饭局"));
   }
 
   async function poll() {
@@ -324,13 +364,14 @@ async function renderRoom(roomId: string) {
   function shareResultButton(shop: Shop, roomName: string): HTMLElement {
     const url = `${location.origin}/r/${roomId}`;
     const text = resultShareText(shop, roomName, url);
-    const btn = h("button", { class: "small share" }, "分享结果");
+    const btn = h("button", { class: "second" }, svgSpan("ic", SVG_SHARE), h("span", {}, "分享结果"));
+    const label = btn.lastElementChild!;
     btn.addEventListener("click", async () => {
       const data = { text };
       if (canShare(data)) { await nativeShare(data); return; }
-      btn.textContent = (await copyText(text, null)) ? "已复制" : "复制失败，请手动复制";
-      if (btn.textContent === "复制失败，请手动复制") prompt("长按复制：", text);
-      setTimeout(() => { btn.textContent = "分享结果"; }, 2000);
+      label.textContent = (await copyText(text, null)) ? "已复制" : "复制失败，请手动复制";
+      if (label.textContent === "复制失败，请手动复制") prompt("长按复制：", text);
+      setTimeout(() => { label.textContent = "分享结果"; }, 2000);
     });
     return btn;
   }
@@ -346,7 +387,7 @@ async function renderRoom(roomId: string) {
   }
 
   function posterButton(shop: Shop, s: RoomState): HTMLElement {
-    const btn = h("button", { class: "small share" }, "生成图片");
+    const btn = h("button", { class: "second" }, svgSpan("ic", SVG_PIC), "生成图片");
     btn.addEventListener("click", async () => {
       if (!s.result) return;
       btn.classList.add("loading"); (btn as HTMLButtonElement).disabled = true;
@@ -381,16 +422,16 @@ async function renderRoom(roomId: string) {
       catch (e) { if ((e as Error).name !== "AbortError") guide(); } // 主动取消不提示
     };
     const buttons = [
-      sharable || inWeChat ? h("button", { class: "primary", onclick: () => void send() }, "转发或保存图片") : null,
-      inWeChat ? null : h("a", { class: "btn-link" + (sharable ? "" : " main"), href: url, download: fileName }, "下载图片"),
+      sharable || inWeChat ? h("button", { class: "primary", onclick: () => void send() }, svgSpan("ic", SVG_SHARE), "转发或保存图片") : null,
+      inWeChat ? null : h("a", { class: "btn-link " + (sharable ? "second" : "main"), href: url, download: fileName }, svgSpan("ic", SVG_SAVE), "下载图片"),
     ];
     return { img, tip, buttons, dispose: () => URL.revokeObjectURL(url) };
   }
   function copyButton(label: string, text: string): HTMLElement {
-    const b = h("button", {}, label);
+    const name = h("span", {}, label), b = h("button", { class: "second" }, svgSpan("ic", SVG_COPY), name);
     b.addEventListener("click", async () => {
       if (!(await copyText(text, null))) { prompt("长按复制：", text); return; }
-      b.textContent = "已复制"; setTimeout(() => { b.textContent = label; }, 2000);
+      name.textContent = "已复制"; setTimeout(() => { name.textContent = label; }, 2000);
     });
     return b;
   }
@@ -400,10 +441,10 @@ async function renderRoom(roomId: string) {
     const close = () => { pic.dispose(); fill(drawerHost, ); };
     fill(drawerHost, h("div", { class: "drawer poster-drawer" }, h("div", { class: "inner" },
       drawerHead("结果图片", close),
-      pic.img,
-      h("div", { class: "poster-tip" }, pic.tip, h("span", {}, "图片不带饭局链接，想让人进来一起选，点“分享饭局”。")),
-      h("div", { class: "poster-actions" }, ...pic.buttons, copyButton("复制文字版", text),
-        h("button", { class: "tint", onclick: () => { pic.dispose(); openShareDrawer(); } }, "分享饭局")))));
+      h("div", { class: "poster-cols" }, pic.img, h("div", {},
+        h("div", { class: "poster-tip" }, pic.tip, h("span", {}, "图片不带饭局链接，想让人进来一起选，点“分享饭局”。")),
+        h("div", { class: "poster-actions" }, ...pic.buttons, copyButton("复制文字版", text),
+          h("button", { class: "second", onclick: () => { pic.dispose(); openShareDrawer(); } }, svgSpan("ic", SVG_SHARE), "分享饭局")))))));
   }
 
   // 默认分享当前饭局；从“我的饭局”打开时传入所选饭局，关闭后回到列表
@@ -418,7 +459,7 @@ async function renderRoom(roomId: string) {
     const link: ShareData = { ...inviteShareData(name, url) };
     const inWeChat = /MicroMessenger/i.test(navigator.userAgent);
     const body = h("div", {}, loadingLine("正在生成邀请卡…"));
-    const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? h("button", { onclick: () => nativeShare(link) }, "发送链接") : null];
+    const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? h("button", { class: "second", onclick: () => nativeShare(link) }, svgSpan("ic", SVG_SHARE), "发送链接") : null];
     const preview = h("div", { class: "invite-text" }, text);
     const hint = h("div", { class: "muted invite-hint" }, inviteHint({ inWeChat, isCurrent: id === roomId }));
     fill(drawerHost, h("div", { class: "drawer poster-drawer" }, h("div", { class: "inner" },
@@ -427,9 +468,68 @@ async function renderRoom(roomId: string) {
       if (!open) return;
       const pic = imageShare(blob, "fantou-invite.png", `${name} 的邀请卡，含二维码`);
       dispose = pic.dispose;
-      fill(body, pic.img, h("div", { class: "poster-tip" }, pic.tip),
-        h("div", { class: "poster-actions" }, ...pic.buttons, ...textButtons()), preview, hint);
+      fill(body, h("div", { class: "poster-cols" }, pic.img, h("div", {}, h("div", { class: "poster-tip" }, pic.tip),
+        h("div", { class: "poster-actions" }, ...pic.buttons, ...textButtons()), preview, hint)));
     }).catch(() => { if (open) fill(body, h("div", { class: "poster-actions" }, ...textButtons()), preview, hint); }); // 画不出图也能发链接
+  }
+
+  // 店铺分布：高德底图 + 三个距离圈 + 按远近编号的店；点编号或列表互相对应
+  function openMapDrawer() {
+    if (!state) return;
+    const { center } = state.room, s = state;
+    const cands = s.shops.filter((x) => !s.excluded.includes(x.id));
+    const all = cands.filter((x): x is Shop & { lat: number; lng: number } => x.lat !== null && x.lng !== null)
+      .map((shop) => ({ shop, m: haversineMeters(center, shop) })).sort((a, b) => a.m - b.m);
+    const rings = mapRings(all.map((x) => x.m)), outer = rings.at(-1)!;
+    const spec = mapSpec(center.lat, outer);
+    const inside = all.filter((x) => x.m <= outer); // 圈外的只列在下面
+    const real = inside.map((x) => project(center, x.shop, spec));
+    const shown = separate(real, 0.088, { x: 0.5, y: 0.5 });
+    const label = (m: number) => (m < 1000 ? `${m}米` : `${m / 1000}公里`);
+    const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
+    let url = "", open = true;
+    const close = () => { open = false; if (url) URL.revokeObjectURL(url); fill(drawerHost, ); };
+
+    const pins: HTMLElement[] = [], rows: HTMLElement[] = [];
+    const select = (i: number, from: "pin" | "row") => {
+      [pins, rows].forEach((list) => list.forEach((el, k) => el.classList.toggle("on", k === i)));
+      (from === "pin" ? rows[i] : map)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    const svg = [...rings].reverse().map((m, k) => `<circle cx="500" cy="500" r="${(spec.ring(m) * 1000).toFixed(1)}" class="r${k}"/>`).join("")
+      + shown.map((p, i) => `<line x1="${real[i]!.x * 1000}" y1="${real[i]!.y * 1000}" x2="${p.x * 1000}" y2="${p.y * 1000}"/><circle class="at" cx="${real[i]!.x * 1000}" cy="${real[i]!.y * 1000}" r="6"/>`).join("");
+    const overlay = h("div", { class: "map-rings" });
+    overlay.innerHTML = `<svg viewBox="0 0 1000 1000" aria-hidden="true">${svg}</svg>`;
+    const map = h("div", { class: "map-box" }, overlay,
+      ...rings.map((m) => h("span", { class: "ring-label", style: `left:50%;top:${pct(0.5 - spec.ring(m))}` }, label(m))),
+      h("span", { class: "map-me", role: "img", "aria-label": "定位" }));
+    inside.forEach((x, i) => {
+      const today = s.result?.shopId === x.shop.id;
+      const pin = h("button", { class: "map-pin" + (today ? " today" : ""), style: `left:${pct(shown[i]!.x)};top:${pct(shown[i]!.y)}`, "aria-label": `${i + 1}，${x.shop.name}`, onclick: () => select(i, "pin") }, String(i + 1));
+      pins.push(pin); map.append(pin);
+    });
+    all.forEach((x, i) => {
+      const link = shopMapUrl(x.shop, OPEN_APP);
+      rows.push(h("div", { class: "map-row" + (s.result?.shopId === x.shop.id ? " today" : "") },
+        h("button", { class: "map-pick", disabled: i >= inside.length, onclick: () => select(i, "row") },
+          h("span", { class: "num" }, i < inside.length ? String(i + 1) : "–"), h("span", { class: "nm" }, splitBranch(x.shop.name).main),
+          h("b", {}, formatDistance(x.m))),
+        link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", "aria-label": `在高德地图打开 ${x.shop.name}` }, "高德", svgSpan("ic", SVG_GO)) : null));
+    });
+    const counts = rings.map((m) => ({ m, n: all.filter((x) => x.m <= m).length })).filter((x, i, a) => x.n > 0 && x.n !== a[i - 1]?.n);
+    const notes = [all.length > inside.length ? `${all.length - inside.length} 家超出 ${label(outer)}，图上没标` : "", cands.length > all.length ? `${cands.length - all.length} 家手动添加的店没有位置` : ""].filter(Boolean);
+    const spread = spreadMap(cands, center, OPEN_APP);
+    fill(drawerHost, h("div", { class: "drawer map-drawer" }, h("div", { class: "inner" }, drawerHead("店铺分布", close),
+      h("div", { class: "map-sum" }, `以${center.name ? `“${center.name}”` : "定位点"}为中心：`, h("b", {}, counts.map((x) => `${label(x.m)}内 ${x.n} 家`).join("，") || `${label(outer)}内没有店`)),
+      map, h("div", { class: "map-list" }, ...rows),
+      h("div", { class: "muted" }, ["圈是直线距离，实际走路会更远。", ...notes.map((n) => `${n}。`)].join("")),
+      spread ? h("a", { class: "btn-link second", href: spread.url, target: "_blank", rel: "noopener noreferrer" }, svgSpan("ic", SVG_MAPS), spread.shown < spread.total ? `在高德地图看最近 ${spread.shown} 家` : "在高德地图看全部") : null)));
+    fetch(`/api/rooms/${roomId}/map?outer=${outer}`, { headers: { "X-Member-Id": mid } }).then(async (res) => {
+      if (!res.ok) throw new Error();
+      const blob = await res.blob();
+      if (!open) return;
+      url = URL.createObjectURL(blob);
+      map.prepend(h("img", { class: "map-base", src: url, alt: "" }));
+    }).catch(() => { if (open) map.append(h("span", { class: "map-fail" }, "底图没加载出来，圈和编号仍然准确")); });
   }
 
   function openRoomsDrawer() {
@@ -438,12 +538,12 @@ async function renderRoom(roomId: string) {
       const list = memory.rooms();
       fill(drawerHost, h("div", { class: "drawer" }, h("div", { class: "inner" },
         drawerHead("我的饭局", close),
-        ...(list.length ? list.map((r) => h("div", { class: "card" }, h("div", { class: "info" },
-          h("div", { class: "name" }, r.name, r.id === roomId ? h("span", { class: "tag", style: "margin-left:6px" }, "当前") : null),
+        ...(list.length ? list.map((r) => h("div", { class: "card room-row" }, h("div", { class: "info" },
+          h("div", { class: "name" }, r.name, r.id === roomId ? h("span", { class: "tag current" }, "当前") : null),
           h("div", { class: "actions" },
-            r.id === roomId ? null : h("button", { class: "small primary", onclick: () => { location.href = `/r/${r.id}`; } }, "切换"),
-            h("button", { class: "small tint", onclick: () => openShareDrawer(r, draw) }, "分享"),
-            h("button", { class: "small", onclick: () => {
+            r.id === roomId ? null : h("button", { class: "second", onclick: () => { location.href = `/r/${r.id}`; } }, "切换"),
+            h("button", { onclick: () => openShareDrawer(r, draw) }, svgSpan("ic", SVG_SHARE), "分享"),
+            h("button", { class: "danger", onclick: () => {
               if (!confirm(`从本机记录移除“${r.name}”？不会删除饭局本身。`)) return;
               memory.removeRoom(r.id); draw();
             } }, "移除记录")))))
@@ -504,7 +604,7 @@ async function renderRoom(roomId: string) {
     fill(drawerHost, h("div", { class: "drawer" }, h("div", { class: "inner" },
       drawerHead("饭局设置", close),
       h("div", { class: "muted" }, "默认搜索半径（加店时可临时改）"),
-      h("div", { class: "row" }, ...RADII.map((m) => h("button", { class: "small" + (m === cur ? " primary" : ""), onclick: () => pick(m) }, `${radiusKm(m)} 公里`))),
+      h("div", { class: "radius-grid" }, ...RADII.map((m) => h("button", { class: m === cur ? "on" : "", "aria-pressed": String(m === cur), onclick: () => pick(m) }, m === cur ? svgSpan("ic", SVG_CHECK) : null, `${radiusKm(m)} 公里`))),
       err)));
   }
 
@@ -544,7 +644,7 @@ async function renderRoom(roomId: string) {
     const centerKey = () => JSON.stringify(state?.room.center);
     const cached = lastSearch?.center === centerKey() ? lastSearch : null;
     const q = h("input", { type: "text", placeholder: "搜店名，如：面", enterkeyhint: "search", "aria-label": "店名" }) as HTMLInputElement;
-    const clear = h("button", { class: "clear-btn", "aria-label": "清空", hidden: true }, "×") as HTMLButtonElement;
+    const clear = h("button", { class: "clear-btn", "aria-label": "清空", hidden: true }, svgSpan("ic", SVG_X)) as HTMLButtonElement;
     const defaultRadius = cached?.radius ?? state?.room.radiusM ?? 2000;
     const sel = h("select", { "aria-label": "搜索半径" }, ...RADII.map((m) =>
       h("option", { value: String(m), ...(m === defaultRadius ? { selected: true } : {}) }, `${radiusKm(m)} 公里`))) as HTMLSelectElement;
@@ -590,24 +690,24 @@ async function renderRoom(roomId: string) {
         const st = addState(s, state?.shops ?? [], session);
         if (st === shown) return;
         shown = st;
-        if (st === "add") fill(host, h("button", { class: "small primary", onclick: () => submit(s) }, label));
-        else if (st === "pending") fill(host, h("button", { class: "small primary loading", disabled: true }, label));
+        if (st === "add") fill(host, h("button", { class: "second", onclick: () => submit(s) }, label));
+        else if (st === "pending") fill(host, h("button", { class: "second loading", disabled: true }, label));
         else fill(host, h("span", { class: "added-tag" }, st === "added" ? "已加入" : "已在列表"),
-          st === "added" ? h("button", { class: "small undo", "aria-label": `撤销加入${s.name}`, onclick: () => undo(s) }, "撤销") : null);
+          st === "added" ? h("button", { class: "undo", "aria-label": `撤销加入${s.name}`, onclick: () => undo(s) }, "撤销") : null);
       };
       rows.push(draw); draw();
       return host;
     };
     const shopRow = (s: ShopInput, radiusM = currentRadius) => h("div", { class: "card add-card" }, logo(s),
-      h("div", { class: "info" }, h("div", { class: "name" }, s.name), ...shopMeta(s, radiusM)), addAction(s));
+      h("div", { class: "info" }, shopName(s.name), ...shopMeta(s, radiusM)), addAction(s));
     const inRoom = (s: ShopInput) => !!state?.shops.some((x) => shopKey(x) === shopKey(s));
 
     const mine = memory.myShops().filter((s) => !inRoom(s));
-    if (mine.length) fill(mineBox, h("h2", {}, "我加过的店"), ...mine.slice(0, 20).map((s) => shopRow(s)));
+    if (mine.length) fill(mineBox, h("h2", {}, "我加过的店"), h("div", { class: "shop-grid" }, ...mine.slice(0, 20).map((s) => shopRow(s))));
     api("GET", `/api/rooms/${roomId}/archived`, undefined, mid).then((r) => {
       const mineKeys = new Set(mine.slice(0, 20).map(shopKey));
       const list = (r.shops as Shop[]).filter((s) => !inRoom(s) && !mineKeys.has(shopKey(s)));
-      if (list.length) fill(archivedBox, h("h2", {}, "本饭局归档过的店"), ...list.map((s) => shopRow(s)));
+      if (list.length) fill(archivedBox, h("h2", {}, "本饭局归档过的店"), h("div", { class: "shop-grid" }, ...list.map((s) => shopRow(s))));
     }).catch(() => {});
 
     const showResults = (kw: string, used: number, pois: AmapPoi[]) => {
@@ -617,8 +717,8 @@ async function renderRoom(roomId: string) {
         h("div", { class: "result-head" },
           h("span", { class: "muted" }, pois.length ? `找到 ${pois.length} 家` : noResultHint(used, kw)),
           addAction({ amapId: null, name: kw, address: "", lat: null, lng: null, photoUrl: null, rating: null, cost: null }, `手动添加“${kw}”`)),
-        ...pois.map((p) => shopRow({ ...p, amapId: p.amapId }, used)),
-        !pois.length && next ? h("button", { class: "small", onclick: () => { sel.value = String(next); showScope(); void doSearch(); } }, `扩大到 ${radiusKm(next)} 公里`) : null);
+        pois.length ? h("div", { class: "shop-grid" }, ...pois.map((p) => shopRow({ ...p, amapId: p.amapId }, used))) : null,
+        !pois.length && next ? h("button", { class: "second", onclick: () => { sel.value = String(next); showScope(); void doSearch(); } }, `扩大到 ${radiusKm(next)} 公里`) : null);
     };
     let seq = 0; // 只认最后一次搜索，慢响应不覆盖新结果
     const doSearch = async () => {
@@ -635,7 +735,7 @@ async function renderRoom(roomId: string) {
         showResults(kw, used, r.pois);
       } catch (e) {
         if (my !== seq) return;
-        fill(results, h("div", { class: "err" }, (e as Error).message), h("button", { class: "small", onclick: () => void doSearch() }, "重试"));
+        fill(results, h("div", { class: "err" }, (e as Error).message), h("button", { class: "second", onclick: () => void doSearch() }, "重试"));
       }
     };
     const syncClear = () => { clear.hidden = !q.value; };
@@ -648,7 +748,7 @@ async function renderRoom(roomId: string) {
 
     fill(drawerHost, h("div", { class: "drawer add-drawer" }, h("div", { class: "inner" },
       h("div", { class: "add-top" }, drawerHead("加店", close),
-        h("div", { class: "search-row" }, h("div", { class: "search-box" }, q, clear), sel, h("button", { class: "primary", onclick: () => void doSearch() }, "搜索")),
+        h("div", { class: "search-row" }, h("div", { class: "search-box" }, q, clear), sel, h("button", { class: "second search-btn", onclick: () => void doSearch() }, "搜索")),
         scopeHint),
       body,
       h("div", { class: "add-done" }, h("div", { class: "add-status" }, summary, note), h("button", { class: "primary", onclick: close }, "完成")))));
@@ -689,13 +789,17 @@ function renderJoin(roomId: string): Promise<void> {
     btn.addEventListener("click", () => void go());
     nick.addEventListener("keydown", (e) => { const k = e as KeyboardEvent; if (k.key === "Enter" && !k.isComposing) void go(); });
     const info = h("div");
-    fill(app, brand(), h("div", { class: "panel join-panel" }, h("h1", {}, "加入饭局"), info, nick, btn, err));
+    const title = h("h1", {}, "…");
+    fill(app, h("div", { class: "narrow join" }, brand(), h("div", { class: "join-panel" },
+      h("div", { class: "join-head" }, h("div", { class: "eyebrow" }, "加入饭局"), title),
+      h("div", { class: "join-body" }, info, nick, btn, err))));
     api("GET", `/api/rooms/${roomId}`).then((r: RoomState) => {
       const rolled = r.result ? r.shops.find((x) => x.id === r.result!.shopId) : undefined;
+      title.textContent = r.room.name;
+      info.className = "join-info";
       fill(info,
-        h("h2", {}, r.room.name),
-        h("div", { class: "muted" }, r.members.length ? `已有 ${r.members.length} 人：${r.members.join("、")}` : "还没有人加入"),
-        h("div", { class: "muted" }, rolled ? `今天已 roll 出：${rolled.name}` : "今天还没 roll"));
+        h("div", {}, r.members.length ? `已有 ${r.members.length} 人：${r.members.join("、")}` : "还没有人加入"),
+        h("div", {}, rolled ? `今天已 roll 出：${rolled.name}` : "今天还没 roll"));
     }).catch((e) => { err.textContent = (e as Error).message; });
   });
 }

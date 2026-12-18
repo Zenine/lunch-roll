@@ -1,4 +1,14 @@
 # CHANGELOG
+- 2026-12-18 店铺卡片照片由竖图改为正方形，减少左右裁切（`style.css`）。
+- 2026-12-18 全站按钮收成主、次、弱三种并补图标与按下反馈，分布图底图清晰度翻倍（`style.css`、`client/main.ts`、`shared/map-view.ts`、`check_contrast.py`、`check_layout.py`）。
+- 2026-12-18 “地图看分布”改为本页地图，画三个距离圈并给店铺编号（`shared/map-view.ts`、`amap.ts`、`app.ts`、`client/main.ts`、测试、README）。
+- 2026-12-18 店铺卡片的“排除”“移除”合成上下两格的整体，尺寸、字号、图标统一（`style.css`）。
+- 2026-12-18 点地址打开高德地图，新增“地图看分布”一次标出定位与候选店铺（`client/amap-link.ts`、`main.ts`、`style.css`、测试、README）。
+- 2026-12-18 店铺卡片加图标、放大照片、标出今天吃的那家，标题改写可选与被排除家数（`client/main.ts`、`style.css`）。
+- 2026-12-18 自己的名字排在最前并可直接点击修改，去掉单独的“改我的名字”（`client/main.ts`、`style.css`）。
+- 2026-12-18 全站对齐：顶部按钮同宽、店铺卡片等大、同行控件等高，并加入自动对齐检查（`style.css`、`client/main.ts`、`check_layout.py`）。
+- 2026-12-18 第二轮美化：全站暖色、首页与加入页重做、转盘定格显示完整店名、票根与邀请卡重画（`style.css`、`client/`、`check_contrast.py`）。
+- 2026-12-18 距离单独高亮并写明从哪里算，结果图片与饭局页重排减少空白（`client/poster*.ts`、`distance.ts`、`main.ts`、`style.css`、测试）。
 - 2026-12-18 去掉页面顶部的静音按钮，只在转盘动画里显示（`client/main.ts`、`style.css`、`check_layout.py`、README）。
 - 2026-12-18 定位显示地名并写入图片距离，30 天没打开的成员自动移出，转发与保存按钮合并（`amap.ts`、`db.ts`、`app.ts`、`client/`、测试、README）。
 - 2026-12-18 同一设备在一个饭局只算一个人，加入按钮防连点，可改自己的名字（`db.ts`、`app.ts`、`client/main.ts`、`memory.ts`、测试、README）。

@@ -20,7 +20,7 @@ const amap = createAmapClient({ key });
 const tips = createTipsClient({ key });
 // 加密安全随机数，取 [0,1) 的 53 位精度
 const rand = () => (randomInt(0, 2 ** 32) * 2 ** 21 + randomInt(0, 2 ** 21)) / 2 ** 53;
-const api = createApp({ db, amap, tips, place: key ? amap.placeName : undefined, now: () => new Date(), rand, trustProxy: process.env.TRUST_PROXY === "1", publicOrigin: process.env.PUBLIC_ORIGIN });
+const api = createApp({ db, amap, tips, place: key ? amap.placeName : undefined, staticMap: key ? amap.staticMap : undefined, now: () => new Date(), rand, trustProxy: process.env.TRUST_PROXY === "1", publicOrigin: process.env.PUBLIC_ORIGIN });
 
 const root = new Hono();
 root.route("/", api);
