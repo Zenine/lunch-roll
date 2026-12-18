@@ -102,5 +102,22 @@ export function createAmapClient(opts: {
       cache.set(ck, { at: t, pois });
       return pois;
     },
+    // 坐标（GCJ-02）查地名：所在楼宇或园区 → 路名门牌 → 最近地点；查不到返回 null
+    async placeName(lat: number, lng: number): Promise<string | null> {
+      const d = new Date(now() + 8 * 3600_000).toISOString().slice(0, 10);
+      if (d !== day) { day = d; dayCount = 0; }
+      if (dayCount >= dailyLimit) return null;
+      dayCount++;
+      const url = new URL("https://restapi.amap.com/v3/geocode/regeo");
+      for (const [k, v] of Object.entries({ key: opts.key, location: `${lng.toFixed(6)},${lat.toFixed(6)}`, extensions: "all", radius: "200" })) url.searchParams.set(k, v);
+      try {
+        const body: any = await (await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })).json();
+        if (body?.status !== "1") return null;
+        const g = body.regeocode, sn = g?.addressComponent?.streetNumber;
+        const road = str(sn?.street) && str(sn?.number) ? str(sn.street) + str(sn.number) : "";
+        const name = (str(g?.aois?.[0]?.name) || road || str(g?.pois?.[0]?.name)).replace(/[(（][^()（）]*[)）]$/, "").trim();
+        return name ? name.slice(0, 60) : null;
+      } catch { return null; }
+    },
   };
 }

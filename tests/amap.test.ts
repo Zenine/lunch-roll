@@ -117,3 +117,12 @@ test("cache capped at 1000 entries and sweep drops expired", async () => {
   client.sweep();
   expect(client.stats()).toEqual({ cache: 0, hits: 0 });
 });
+
+test("坐标查地名：先取所在地块，再取路名门牌，去掉括号说明；失败返回空", async () => {
+  const mk = (regeocode: any, status = "1") => createAmapClient({ key: "k", fetchImpl: (async () => Response.json({ status, regeocode })) as any });
+  expect(await mk({ aois: [{ name: "示例大厦(建设中)" }] }).placeName(30, 120)).toBe("示例大厦");
+  expect(await mk({ aois: [], addressComponent: { streetNumber: { street: "长寿路", number: "344号" } }, pois: [{ name: "x" }] }).placeName(30, 120)).toBe("长寿路344号");
+  expect(await mk({ aois: [], addressComponent: { streetNumber: { street: [], number: [] } }, pois: [{ name: "贝遨大厦" }] }).placeName(30, 120)).toBe("贝遨大厦");
+  expect(await mk({}, "0").placeName(30, 120)).toBeNull();
+  expect(await createAmapClient({ key: "k", fetchImpl: (async () => { throw new Error("x"); }) as any }).placeName(30, 120)).toBeNull();
+});

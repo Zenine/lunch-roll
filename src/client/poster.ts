@@ -1,95 +1,112 @@
-import { wrapLines, type PosterModel } from "./poster-model";
+import { BG, BRAND, dice, font, INK, loadImage, measureWith, roundRect, type Ctx } from "./canvas";
+import { coverCrop, wrapLines, type PosterModel } from "./poster-model";
 
-const W = 720, PAD = 48, SCALE = 1.5;
-const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
-const font = (px: number, weight = 400) => `${weight} ${px}px ${FONT}`;
+const W = 720, HERO = 470, CARD_X = 36, CARD_Y = 420, SCALE = 1.5;
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((ok) => {
-    const img = new Image();
-    img.onload = () => ok(img);
-    img.onerror = () => ok(null);
-    img.src = src;
-  });
+function drawHero(c: Ctx, m: PosterModel, photo: HTMLImageElement | null) {
+  if (photo) {
+    const k = coverCrop(photo.naturalWidth, photo.naturalHeight, W, HERO);
+    c.drawImage(photo, k.sx, k.sy, k.sw, k.sh, 0, 0, W, HERO);
+    // 顶部压暗，保证白字在任何照片上都看得清
+    const g = c.createLinearGradient(0, 0, 0, 230);
+    g.addColorStop(0, "rgba(0,0,0,.68)"); g.addColorStop(0.6, "rgba(0,0,0,.48)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = g; c.fillRect(0, 0, W, 230);
+    return;
+  }
+  const g = c.createLinearGradient(0, 0, W, HERO);
+  g.addColorStop(0, "#d95300"); g.addColorStop(1, "#b54200");
+  c.fillStyle = g; c.fillRect(0, 0, W, HERO);
+  dice(c, 610, 300, 170, 0.3, 0.16); dice(c, 96, 330, 110, -0.35, 0.14); dice(c, 560, 120, 64, -0.2, 0.12);
+  c.fillStyle = "#fff"; c.font = font(170, 700); c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(m.avatar.text, W / 2, 272);
+  c.textAlign = "left"; c.textBaseline = "top";
 }
 
-function roundRect(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  c.beginPath();
-  c.moveTo(x + r, y);
-  c.arcTo(x + w, y, x + w, y + h, r);
-  c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r);
-  c.arcTo(x, y, x + w, y, r);
-  c.closePath();
-}
-
-// 画结果图片（Canvas），返回 PNG Blob；只用同源 logo，不画外链图片，避免画布被污染无法导出
-export async function renderPoster(m: PosterModel): Promise<Blob> {
+// 画结果图片（Canvas），返回 JPEG Blob。只能画同源图片，照片须先经本站中转，否则画布被污染无法导出
+export async function renderPoster(m: PosterModel, photo: HTMLImageElement | null = null): Promise<Blob> {
   const logo = await loadImage("/logo.svg");
-  const probe = document.createElement("canvas").getContext("2d")!;
-  const measureWith = (f: string) => (s: string) => { probe.font = f; return probe.measureText(s).width; };
 
-  const cardX = PAD, cardW = W - PAD * 2, inner = cardW - 64, textX = cardX + 32;
-  const nameLines = wrapLines(m.shopName, inner, measureWith(font(52, 700)), 2);
-  const metaLines = wrapLines(m.meta, inner, measureWith(font(28)), 2);
-  const addrLines = wrapLines(m.address, inner, measureWith(font(26)), 2);
+  const cardW = W - CARD_X * 2, x = CARD_X + 36, inner = cardW - 72;
+  const nameLines = wrapLines(m.shopName, inner, measureWith(font(50, 700)), 3);
+  const addrLines = wrapLines(m.address, inner - 34, measureWith(font(26)), 2);
+  const footLines = wrapLines(m.footer, inner, measureWith(font(25)), 2);
+  // 指标胶囊：一行放不下就换行
+  const chipW = measureWith(font(26, 500));
+  const chips: { t: string; x: number; row: number; w: number }[] = [];
+  let cx = 0, row = 0;
+  for (const t of m.chips) {
+    const w = chipW(t) + 36;
+    if (cx && cx + w > inner) { cx = 0; row++; }
+    chips.push({ t, x: cx, row, w }); cx += w + 12;
+  }
 
   // 先排版算高度
-  const cardY = 176;
-  let y = cardY + 32;
-  const badgeY = y; y += 44 + 28;
-  const avatarY = y; y += 120 + 28;
-  const nameY = y; y += nameLines.length * 66;
-  const metaY = y + 8; y += 8 + metaLines.length * 40;
-  const addrY = y + 4; y += addrLines.length ? 4 + addrLines.length * 38 : 0;
-  const cardH = y + 32 - cardY;
-  const H = cardY + cardH + 40 + 34 + PAD;
+  let y = CARD_Y + 58;
+  const nameY = y; y += nameLines.length * 64 + 14;
+  const chipY = y; y += chips.length ? (row + 1) * 56 + 8 : 0;
+  const addrY = y + 6; y += addrLines.length ? 6 + addrLines.length * 38 : 0;
+  const cutY = y + 30;
+  const footY = cutY + 28;
+  const cardH = footY + footLines.length * 36 + 24 - CARD_Y;
+  const H = CARD_Y + cardH + 92;
 
   const cv = document.createElement("canvas");
   cv.width = W * SCALE; cv.height = H * SCALE;
   const c = cv.getContext("2d")!;
   c.scale(SCALE, SCALE);
   c.textBaseline = "top";
+  c.fillStyle = BG; c.fillRect(0, 0, W, H);
+  drawHero(c, m, photo);
 
-  const bg = c.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, "#fff6e8"); bg.addColorStop(1, "#ffe6c2");
-  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  // 顶部：饭局名作主标题，品牌放在它上面一行；名字长就缩小字号并折成两行
+  const tx = logo ? 128 : 36, tw = W - 36 - tx;
+  const big = measureWith(font(44, 700))(m.roomName) <= tw;
+  const roomPx = big ? 44 : 32;
+  if (logo) c.drawImage(logo, 36, 34, 76, 76);
+  c.fillStyle = "#fff"; c.font = font(23, 500); c.fillText("饭骰", tx, 32);
+  c.font = font(roomPx, 700);
+  wrapLines(m.roomName, tw, measureWith(font(roomPx, 700)), 2).forEach((l, k) => c.fillText(l, tx, 62 + k * 40));
 
-  // 顶部：logo + 站名 + 饭局名
-  if (logo) c.drawImage(logo, PAD, PAD, 64, 64);
-  const headX = logo ? PAD + 80 : PAD;
-  c.fillStyle = "#b54200"; c.font = font(30, 700); c.fillText("饭骰", headX, PAD + 2);
-  c.fillStyle = "#5f5f59"; c.font = font(24);
-  c.fillText(wrapLines(m.roomName, W - headX - PAD, measureWith(font(24)), 1)[0] ?? "", headX, PAD + 40);
-
-  // 白卡
+  // 白卡压住照片下沿，做成票根样式
   c.save();
-  c.shadowColor = "rgba(239,108,0,.22)"; c.shadowBlur = 28; c.shadowOffsetY = 10;
-  roundRect(c, cardX, cardY, cardW, cardH, 28); c.fillStyle = "#fff"; c.fill();
+  c.shadowColor = "rgba(90,45,0,.22)"; c.shadowBlur = 30; c.shadowOffsetY = 10;
+  roundRect(c, CARD_X, CARD_Y, cardW, cardH, 30); c.fillStyle = "#fff"; c.fill();
+  c.restore();
+  c.fillStyle = BG;
+  for (const nx of [CARD_X, CARD_X + cardW]) { c.beginPath(); c.arc(nx, cutY, 15, 0, Math.PI * 2); c.fill(); }
+  c.save();
+  c.setLineDash([9, 9]); c.strokeStyle = "#e3c9ab"; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(CARD_X + 28, cutY); c.lineTo(CARD_X + cardW - 28, cutY); c.stroke();
   c.restore();
 
-  // 徽章
-  c.font = font(24, 700);
-  const badge = "今天吃这家";
-  const bw = c.measureText(badge).width + 40;
-  roundRect(c, textX, badgeY, bw, 44, 22); c.fillStyle = "#c84b00"; c.fill();
-  c.fillStyle = "#fff"; c.fillText(badge, textX + 20, badgeY + 9);
+  // 徽章骑在卡片上沿
+  c.font = font(27, 700);
+  const badge = "今天吃这家", bw = c.measureText(badge).width + 48;
+  roundRect(c, x, CARD_Y - 27, bw, 54, 27); c.fillStyle = "#c84b00"; c.fill();
+  c.fillStyle = "#fff"; c.textBaseline = "middle"; c.fillText(badge, x + 24, CARD_Y + 1);
 
-  // 首字色块
-  roundRect(c, textX, avatarY, 120, 120, 24); c.fillStyle = m.avatar.color; c.fill();
-  c.fillStyle = "#fff"; c.font = font(60, 700); c.textAlign = "center";
-  c.fillText(m.avatar.text, textX + 60, avatarY + 28); c.textAlign = "left";
+  c.font = font(26, 500);
+  for (const k of chips) {
+    const top = chipY + k.row * 56;
+    roundRect(c, x + k.x, top, k.w, 44, 22); c.fillStyle = BG; c.fill();
+    c.fillStyle = BRAND; c.fillText(k.t, x + k.x + 18, top + 23);
+  }
+  c.textBaseline = "top";
 
-  c.fillStyle = "#1f1f1c"; c.font = font(52, 700);
-  nameLines.forEach((l, i) => c.fillText(l, textX, nameY + i * 66));
-  c.fillStyle = "#3d3d38"; c.font = font(28);
-  metaLines.forEach((l, i) => c.fillText(l, textX, metaY + i * 40));
-  c.fillStyle = "#5f5f59"; c.font = font(26);
-  addrLines.forEach((l, i) => c.fillText(l, textX, addrY + i * 38));
+  c.fillStyle = INK; c.font = font(50, 700);
+  nameLines.forEach((l, i) => c.fillText(l, x, nameY + i * 64));
+  if (addrLines.length) {
+    // 定位针
+    c.fillStyle = "#ef6c00"; c.beginPath(); c.arc(x + 11, addrY + 12, 10, Math.PI, 0);
+    c.quadraticCurveTo(x + 20, addrY + 20, x + 11, addrY + 30); c.quadraticCurveTo(x + 2, addrY + 20, x + 1, addrY + 12); c.fill();
+    c.fillStyle = "#fff"; c.beginPath(); c.arc(x + 11, addrY + 12, 4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#5f5f59"; c.font = font(26);
+    addrLines.forEach((l, i) => c.fillText(l, x + 34, addrY + i * 38));
+  }
+  c.fillStyle = "#7a5a3a"; c.font = font(25);
+  footLines.forEach((l, i) => c.fillText(l, x, footY + i * 36));
+  c.textAlign = "center"; c.font = font(23);
+  c.fillText("今天吃什么？大家一起 roll", W / 2, CARD_Y + cardH + 34); c.textAlign = "left";
 
-  // 底部
-  c.fillStyle = "#7a5a3a"; c.font = font(24); c.textAlign = "center";
-  c.fillText(m.footer, W / 2, cardY + cardH + 40); c.textAlign = "left";
-
-  return new Promise((ok, fail) => cv.toBlob((b) => (b ? ok(b) : fail(new Error("图片生成失败"))), "image/png"));
+  return new Promise((ok, fail) => cv.toBlob((b) => (b ? ok(b) : fail(new Error("图片生成失败"))), "image/jpeg", 0.9));
 }

@@ -1,4 +1,9 @@
 # CHANGELOG
+- 2026-12-18 去掉页面顶部的静音按钮，只在转盘动画里显示（`client/main.ts`、`style.css`、`check_layout.py`、README）。
+- 2026-12-18 定位显示地名并写入图片距离，30 天没打开的成员自动移出，转发与保存按钮合并（`amap.ts`、`db.ts`、`app.ts`、`client/`、测试、README）。
+- 2026-12-18 同一设备在一个饭局只算一个人，加入按钮防连点，可改自己的名字（`db.ts`、`app.ts`、`client/main.ts`、`memory.ts`、测试、README）。
+- 2026-12-18 分享饭局改为可长按转发的邀请卡图片，复制链接附带说明文字（`client/invite.ts`、`canvas.ts`、`qr.ts`、`share.ts`、测试、README）。
+- 2026-12-18 结果图片放入店铺照片并重做票根样式，放大饭局名，图片页加转发、保存等按钮，注明“距中心”含义，新增照片中转接口（`server/photo.ts`、`client/poster.ts`、测试、README）。
 - 2026-12-18 新增数据库每日备份脚本（一致快照、校验、保留 7 份），待定项收口（`scripts/backup_db.ts`、测试、README、TODO、设计文档）。
 - 2026-12-18 README 与页面文案不再限定午饭和同事，结果图片文件名改为 `fantou-日期.png`（README、`client/main.ts`、`poster-model.ts`、测试）。
 - 2026-12-18 roll 音效调大并加限幅，锁屏或来电后可恢复，开声音时响一声确认（`client/sound.ts`、测试）。

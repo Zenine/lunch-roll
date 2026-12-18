@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { createApp } from "./app";
 import { createAmapClient } from "./amap";
 import { createTipsClient } from "./tips";
-import { openDb, purgeIdle } from "./db";
+import { openDb, purgeIdle, purgeIdleMembers } from "./db";
 
 const port = Number(process.env.PORT ?? 18620);
 const host = process.env.HOST ?? "127.0.0.1";
@@ -20,7 +20,7 @@ const amap = createAmapClient({ key });
 const tips = createTipsClient({ key });
 // 加密安全随机数，取 [0,1) 的 53 位精度
 const rand = () => (randomInt(0, 2 ** 32) * 2 ** 21 + randomInt(0, 2 ** 21)) / 2 ** 53;
-const api = createApp({ db, amap, tips, now: () => new Date(), rand, trustProxy: process.env.TRUST_PROXY === "1", publicOrigin: process.env.PUBLIC_ORIGIN });
+const api = createApp({ db, amap, tips, place: key ? amap.placeName : undefined, now: () => new Date(), rand, trustProxy: process.env.TRUST_PROXY === "1", publicOrigin: process.env.PUBLIC_ORIGIN });
 
 const root = new Hono();
 root.route("/", api);
@@ -29,7 +29,8 @@ root.use("/*", serveStatic({ root: "./public" }));
 setInterval(() => { amap.sweep(); tips.sweep(); }, 60_000);
 setInterval(() => {
   const n = purgeIdle(db, new Date());
-  if (n > 0) console.log(`清理闲置饭局 ${n} 个`);
+  const m = purgeIdleMembers(db, new Date());
+  if (n + m > 0) console.log(`清理闲置饭局 ${n} 个、成员 ${m} 个`);
 }, 3600_000);
 
 Bun.serve({ hostname: host, port, fetch: root.fetch });

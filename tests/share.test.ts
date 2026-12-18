@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { shareTitle, SHARE_DESC, resultShareText, inviteShareData, roomUrl, inviteHint } from "../src/shared/share";
-import { qrSvg } from "../src/client/qr";
+import { shareTitle, resultShareText, inviteShareData, roomUrl, inviteHint, inviteText } from "../src/shared/share";
+import { qrMatrix } from "../src/client/qr";
 import { injectMeta } from "../src/server/page";
 import { createApp } from "../src/server/app";
 import { openDb } from "../src/server/db";
@@ -16,12 +16,6 @@ test("结果分享文本", () => {
     .toBe("今天吃：老面馆（文三路 1 号）——来自 研发部 的 roll 点 https://x/r/a");
   expect(resultShareText({ name: "老面馆", address: "" }, "研发部", "https://x/r/a"))
     .toBe("今天吃：老面馆（手动添加）——来自 研发部 的 roll 点 https://x/r/a");
-});
-
-test("二维码输出 svg", () => {
-  const s = qrSvg("https://lunch.example.com/r/abcd1234");
-  expect(s).toContain("<svg");
-  expect(s).toContain("</svg>");
 });
 
 const HTML = `<head><title>饭骰</title><meta name="description" content="d"><meta property="og:title" content="t"><meta property="og:description" content="d"></head>`;
@@ -54,15 +48,6 @@ test("/r/:id 页面路由：存在、不存在", async () => {
   expect(await miss.text()).toContain("<title>饭骰</title>");
 });
 
-test("二维码四周留足 4 格静区", () => {
-  const s = qrSvg("https://lunch.example.com/r/abcd1234");
-  const size = Number(s.match(/viewBox="0 0 (\d+) /)![1]);
-  const first = s.match(/M(\d+) (\d+)h1/)!;
-  expect(Number(first[1])).toBeGreaterThanOrEqual(4);
-  expect(Number(first[2])).toBe(4);
-  expect(size).toBeGreaterThanOrEqual(21 + 8);
-});
-
 test("饭局链接按所选饭局生成", () => {
   expect(roomUrl("https://lunch.example.com", "abcd1234")).toBe("https://lunch.example.com/r/abcd1234");
 });
@@ -71,4 +56,18 @@ test("微信右上角转发提示只给当前饭局（菜单转发的是当前�
   expect(inviteHint({ inWeChat: true, isCurrent: true })).toContain("右上角");
   expect(inviteHint({ inWeChat: true, isCurrent: false })).not.toContain("右上角");
   expect(inviteHint({ inWeChat: false, isCurrent: true })).not.toContain("右上角");
+});
+
+test("二维码矩阵：方形，左上角是定位图案", () => {
+  const m = qrMatrix("https://lunch.example.com/r/abcd1234");
+  expect(m.length).toBeGreaterThanOrEqual(21);
+  expect(m.every((row) => row.length === m.length)).toBe(true);
+  expect(m[0]!.slice(0, 8)).toEqual([true, true, true, true, true, true, true, false]);
+});
+
+test("复制的邀请带说明，链接单独成行", () => {
+  const t = inviteText("周五聚餐", "https://x.y/r/abcd1234");
+  expect(t).toContain("饭骰");
+  expect(t).toContain("周五聚餐");
+  expect(t.split("\n").at(-1)).toBe("https://x.y/r/abcd1234"); // 紧贴中文时微信会把文字也认成链接
 });

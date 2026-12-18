@@ -71,11 +71,11 @@ with sync_playwright() as p:
                 % (json.dumps(json.dumps([LONG])), room, json.dumps(json.dumps(mid)), json.dumps(json.dumps([{"id": room, "name": "布局测试"}]))))
             return c
         ctx = new(); pg = ctx.new_page()
-        pg.goto(BASE + "/"); pg.wait_for_selector(".top-mute")
-        check(pg, "home", w, ["静音", "饭骰"])
+        pg.goto(BASE + "/"); pg.wait_for_selector(".brand")
+        check(pg, "home", w, ["饭骰"])
         pg.goto(f"{BASE}/r/{room}"); pg.wait_for_selector(".bar button")
         pg.wait_for_selector(".card")
-        check(pg, "room", w, ["静音", "新开饭局", "我的饭局", "分享饭局", "改名", "加店", "roll"])
+        check(pg, "room", w, ["新开饭局", "我的饭局", "分享饭局", "改名", "加店", "roll"])
         # roll 动画遮罩
         pg.click(".bar button.primary")
         pg.wait_for_selector(".slot-overlay")

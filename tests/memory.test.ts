@@ -88,3 +88,10 @@ test("刚建好的饭局只提示分享一次，且只对该饭局", () => {
   expect(m.takeJustCreated("a")).toBe(true);
   expect(m.takeJustCreated("a")).toBe(false);
 });
+
+test("设备标识固定不变", () => {
+  const s = mem();
+  const id = createMemory(s).deviceId();
+  expect(id).toMatch(/^[0-9a-f]{32}$/);
+  expect(createMemory(s).deviceId()).toBe(id);
+});

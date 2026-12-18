@@ -22,6 +22,15 @@ export function createMemory(storage: Store) {
   return {
     getNickname: (): string | null => read<string | null>("lr:nickname", null),
     setNickname: (n: string) => write("lr:nickname", n),
+    // 随机生成的设备标识：同一设备重复加入同一饭局只算一个人
+    deviceId(): string {
+      const old = read<string | null>("lr:device", null);
+      if (typeof old === "string" && /^[0-9a-f]{32}$/.test(old)) return old;
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      write("lr:device", id);
+      return id;
+    },
+    clearMemberId: (roomId: string) => write(`lr:member:${roomId}`, null),
     getLocation: (): Loc | null => read<Loc | null>("lr:location", null),
     setLocation: (l: Loc) => write("lr:location", l),
     rooms: (): { id: string; name: string }[] => read("lr:rooms", []),

@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { createApp } from "../src/server/app";
-import { openDb } from "../src/server/db";
+import { openDb, purgeIdleMembers } from "../src/server/db";
 import { AmapError } from "../src/server/amap";
 
-function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; tips?: any } = {}) {
+function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; tips?: any; photo?: any; place?: any } = {}) {
   const clock = { t: new Date("2026-12-17T04:00:00Z") };
   const db = openDb(":memory:");
   const amap = opts.amap ?? {
     searchAround: async () => [{ amapId: "B1", name: "面馆", address: "x", lat: 30, lng: 120, photoUrl: null, rating: null, cost: null }],
   };
-  const app = createApp({ db, amap, tips: opts.tips, now: () => clock.t, rand: opts.rand ?? (() => 0), trustProxy: opts.trustProxy });
+  const app = createApp({ db, amap, tips: opts.tips, photo: opts.photo, place: opts.place, now: () => clock.t, rand: opts.rand ?? (() => 0), trustProxy: opts.trustProxy });
   const call = async (method: string, path: string, body?: unknown, member?: string, ip?: string) => {
     const res = await app.request(path, {
       method,
@@ -19,7 +19,7 @@ function setup(opts: { rand?: () => number; amap?: any; trustProxy?: boolean; ti
     const text = await res.text();
     return { status: res.status, json: text ? JSON.parse(text) : null };
   };
-  return { clock, call, app };
+  return { clock, call, app, db };
 }
 const shopBody = (n: string, amapId: string | null = null) => ({
   amapId, name: n, address: "", lat: 30, lng: 120, photoUrl: null, rating: null, cost: null,
@@ -323,7 +323,7 @@ test("create room with gcj coordinates stores them unconverted", async () => {
   const r = await s.call("POST", "/api/rooms", { name: "局", gcjLat: 30.24, gcjLng: 120.15 });
   expect(r.status).toBe(200);
   const st = await s.call("GET", `/api/rooms/${r.json.roomId}`);
-  expect(st.json.room.center).toEqual({ lat: 30.24, lng: 120.15 });
+  expect(st.json.room.center).toEqual({ lat: 30.24, lng: 120.15, name: null });
 });
 
 test("create room rejects both, neither, or out of range", async () => {
@@ -365,7 +365,7 @@ test("reset center: members only, visible in state, validated", async () => {
   const ok = await s.call("PATCH", `/api/rooms/${r.roomId}/center`, { gcjLat: 30.1, gcjLng: 120.1 }, r.memberId);
   expect(ok.status).toBe(200);
   const st = await s.call("GET", `/api/rooms/${r.roomId}`);
-  expect(st.json.room.center).toEqual({ lat: 30.1, lng: 120.1 });
+  expect(st.json.room.center).toEqual({ lat: 30.1, lng: 120.1, name: null });
   // WGS84 input is converted
   await s.call("PATCH", `/api/rooms/${r.roomId}/center`, { lat: 30.274085, lng: 120.15507 }, r.memberId);
   const st2 = await s.call("GET", `/api/rooms/${r.roomId}`);
@@ -443,4 +443,105 @@ test("三家以上连续重 roll 不会连出同一家", async () => {
     got.push(x.json.result.shopId);
   }
   for (let i = 1; i < got.length; i++) expect(got[i]).not.toBe(got[i - 1]);
+});
+
+test("店铺照片中转：仅成员可取，只取本饭局高德店的照片", async () => {
+  const got: string[] = [];
+  const s = setup({ photo: async (u: string) => { got.push(u); return { type: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) }; } });
+  const r = await room(s), other = await room(s, "乙");
+  const url = "https://store.is.autonavi.com/showpic/x";
+  const withPic = (await s.call("POST", `/api/rooms/${r.roomId}/shops`, { ...shopBody("A", "B1"), photoUrl: url }, r.memberId)).json.shop.id;
+  const noPic = (await s.call("POST", `/api/rooms/${r.roomId}/shops`, { ...shopBody("B"), photoUrl: url }, r.memberId)).json.shop.id;
+  const get = (room: string, id: number, mid?: string) => s.app.request(`/api/rooms/${room}/shops/${id}/photo`, { headers: mid ? { "X-Member-Id": mid } : {} });
+  const ok = await get(r.roomId, withPic, r.memberId);
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("content-type")).toBe("image/jpeg");
+  expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
+  expect((await ok.arrayBuffer()).byteLength).toBe(3);
+  expect((await get(r.roomId, withPic)).status).toBe(403);
+  expect((await get(r.roomId, noPic, r.memberId)).status).toBe(404);
+  expect((await get(other.roomId, withPic, other.memberId)).status).toBe(404);
+  expect(got).toEqual([url]);
+});
+
+const DEV = (c: string) => c.repeat(32);
+const names = async (s: ReturnType<typeof setup>, r: { roomId: string; memberId: string }) => (await s.call("GET", `/api/rooms/${r.roomId}`, undefined, r.memberId)).json;
+
+test("同一设备重复加入只算一个人，名字以最后一次为准；不同设备可以同名", async () => {
+  const s = setup();
+  const { roomId } = (await s.call("POST", "/api/rooms", { name: "局", lat: 30, lng: 120 })).json;
+  const join = (nickname: string, deviceId?: unknown) => s.call("POST", `/api/rooms/${roomId}/join`, { nickname, deviceId });
+  const got = await Promise.all([join("小王", DEV("a")), join("小王", DEV("a")), join("小王", DEV("a"))]);
+  const memberId = got[0]!.json.memberId;
+  expect(new Set(got.map((x) => x.json.memberId)).size).toBe(1);
+  expect((await join("老王", DEV("a"))).json.memberId).toBe(memberId);
+  expect((await join("老王", DEV("b"))).json.memberId).not.toBe(memberId);
+  expect((await names(s, { roomId, memberId })).members).toEqual(["老王", "老王"]);
+  expect((await join("小李", "不合法")).status).toBe(400);
+  expect((await join("旧页面")).status).toBe(200); // 没刷新的旧页面不带设备标识，仍可加入
+});
+
+test("同一设备在不同饭局互不影响", async () => {
+  const s = setup();
+  const a = await room(s), b = await room(s);
+  const j = async (id: string) => (await s.call("POST", `/api/rooms/${id}/join`, { nickname: "小王", deviceId: DEV("c") })).json.memberId;
+  expect(await j(a.roomId)).not.toBe(await j(b.roomId));
+});
+
+test("改自己的名字：只改本人，已有的 roll 和排除记录跟着变", async () => {
+  const s = setup();
+  const r = await room(s, "甲");
+  const other = (await s.call("POST", `/api/rooms/${r.roomId}/join`, { nickname: "乙" })).json.memberId;
+  const [a] = await addShops(s, r, ["A", "B"]);
+  await s.call("POST", `/api/rooms/${r.roomId}/exclude`, { shopId: a }, r.memberId);
+  await s.call("POST", ROLL(r.roomId), { expectedRerollCount: -1 }, r.memberId);
+  const path = `/api/rooms/${r.roomId}/me`;
+  expect((await s.call("PATCH", path, { nickname: " 甲哥 " }, r.memberId)).status).toBe(200);
+  const st = await names(s, r);
+  expect(st.members).toEqual(["甲哥", "乙"]);
+  expect(st.me).toBe(0);
+  expect(st.result.rolledBy).toBe("甲哥");
+  expect(st.excludedBy[a!]).toEqual(["甲哥"]);
+  expect((await names(s, { roomId: r.roomId, memberId: other })).me).toBe(1);
+  expect((await s.call("PATCH", path, { nickname: "  " }, r.memberId)).status).toBe(400);
+  expect((await s.call("PATCH", path, { nickname: "x" })).status).toBe(403);
+});
+
+test("定位地名：选地址时用所选名称，用手机定位时查地图，查不到留空", async () => {
+  const asked: number[][] = [];
+  const s = setup({ place: async (la: number, ln: number) => { asked.push([la, ln]); return "示例大厦"; } });
+  const picked = (await s.call("POST", "/api/rooms", { name: "局", gcjLat: 30, gcjLng: 120, placeName: " 西湖文化广场 " })).json.roomId;
+  expect((await s.call("GET", `/api/rooms/${picked}`)).json.room.center.name).toBe("西湖文化广场");
+  expect(asked.length).toBe(0);
+  const r = await room(s); // 手机定位
+  await Bun.sleep(5);
+  expect((await s.call("GET", `/api/rooms/${r.roomId}`)).json.room.center.name).toBe("示例大厦");
+  expect(asked.length).toBe(1);
+  await s.call("PATCH", `/api/rooms/${r.roomId}/center`, { gcjLat: 31, gcjLng: 121, placeName: "上海中心" }, r.memberId);
+  expect((await s.call("GET", `/api/rooms/${r.roomId}`)).json.room.center.name).toBe("上海中心");
+});
+
+test("老饭局没有地名：打开时补查；查询失败不影响使用，也不会每次轮询都重查", async () => {
+  let n = 0;
+  const s = setup({ place: async () => { n++; throw new Error("地图不可用"); } });
+  const r = await room(s);
+  await Bun.sleep(5);
+  for (let i = 0; i < 5; i++) expect((await s.call("GET", `/api/rooms/${r.roomId}`)).json.room.center.name).toBeNull();
+  expect(n).toBe(1);
+  s.clock.t = new Date(s.clock.t.getTime() + 11 * 60_000);
+  await s.call("GET", `/api/rooms/${r.roomId}`);
+  expect(n).toBe(2);
+});
+
+test("30 天没打开过的成员移出，打开过的留下", async () => {
+  const s = setup();
+  const r = await room(s, "常来");
+  await s.call("POST", `/api/rooms/${r.roomId}/join`, { nickname: "不来了" });
+  const t0 = Date.now();
+  for (let d = 0; d <= 31; d += 1) {
+    s.clock.t = new Date(t0 + d * 86400_000);
+    await s.call("GET", `/api/rooms/${r.roomId}`, undefined, r.memberId);
+  }
+  expect(purgeIdleMembers(s.db, s.clock.t)).toBe(1);
+  expect((await s.call("GET", `/api/rooms/${r.roomId}`, undefined, r.memberId)).json.members).toEqual(["常来"]);
 });

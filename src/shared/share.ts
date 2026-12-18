@@ -18,3 +18,7 @@ export function inviteHint(p: { inWeChat: boolean; isCurrent: boolean }): string
   const base = "链接即入口，拿到的人都能加入。";
   return p.inWeChat && p.isCurrent ? `也可以点右上角“···”发送给朋友。${base}` : base;
 }
+
+// 复制出去的邀请：先说清是什么，链接单独占最后一行，免得微信把旁边的中文也认成链接
+export const inviteText = (roomName: string, url: string): string =>
+  `【饭骰】${roomName}\n今天吃什么？点开链接加上想吃的店，不想吃的排除掉，再一起 roll 一家：\n${url}`;
