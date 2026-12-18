@@ -9,23 +9,29 @@ export function initMuted(m: boolean) { muted = m; }
 export function setMutedState(m: boolean) { muted = m; listeners.forEach((f) => f(m)); }
 export function onMuteChange(f: (m: boolean) => void) { listeners.add(f); }
 
-// 首次点击页面任意处时创建/恢复 AudioContext
+// iPhone 锁屏、来电、切后台后状态是 interrupted，不是 suspended
+export const needsResume = (state: string): boolean => state !== "running" && state !== "closed";
+
+function unlock() {
+  try {
+    const AC = window.AudioContext ?? (window as any).webkitAudioContext;
+    if (!AC) return;
+    if (!ctx) {
+      ctx = new AC() as AudioContext;
+      master = ctx.createGain();
+      master.gain.value = 0.65; // 实测峰值 0.5–0.83；设为 1 时会超过满格破音
+      // 压住叠加时的峰值，音量调大后不破音
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6; limiter.ratio.value = 12; limiter.attack.value = 0.002; limiter.release.value = 0.1;
+      master.connect(limiter).connect(ctx.destination);
+    }
+    if (needsResume(ctx.state)) void ctx.resume().catch(() => {});
+  } catch { /* 静默 */ }
+}
+
+// 点击页面任意处时创建/恢复 AudioContext
 export function installUnlock() {
-  const unlock = () => {
-    try {
-      const AC = window.AudioContext ?? (window as any).webkitAudioContext;
-      if (!AC) return;
-      if (!ctx) {
-        ctx = new AC() as AudioContext;
-        master = ctx.createGain();
-        master.gain.value = 0.25;
-        master.connect(ctx.destination);
-      }
-      if (ctx.state === "suspended") void ctx.resume().catch(() => {});
-    } catch { /* 静默 */ }
-  };
-  document.addEventListener("pointerdown", unlock, { passive: true });
-  document.addEventListener("click", unlock, { passive: true });
+  for (const ev of ["pointerdown", "touchend", "click"]) document.addEventListener(ev, unlock, { passive: true });
   document.addEventListener("keydown", unlock);
 }
 
@@ -47,7 +53,7 @@ function blip(freq: number, at: number, dur: number, vol: number, type: Oscillat
 }
 
 export function playTick() {
-  try { if (ready()) blip(1400, 0, 0.04, 0.5, "triangle", 900); } catch { /* 静默 */ }
+  try { if (ready()) blip(1400, 0, 0.06, 0.6, "triangle", 900); } catch { /* 静默 */ }
 }
 export function playDing() {
   try {
@@ -66,7 +72,7 @@ export function playPuff() {
     const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
     src.buffer = buf; f.type = "lowpass"; f.frequency.value = 900;
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(0.08, t0 + 0.01);
+    g.gain.linearRampToValueAtTime(0.25, t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
     src.connect(f).connect(g).connect(master!);
     src.start(t0);
@@ -84,6 +90,6 @@ export function muteButton(cls: string, onToggle: (m: boolean) => void): HTMLBut
   const sync = (m: boolean) => { b.innerHTML = m ? ICON_OFF : ICON_ON; b.setAttribute("aria-label", m ? "开启声音" : "静音"); b.setAttribute("aria-pressed", String(m)); };
   sync(muted);
   onMuteChange(sync);
-  b.addEventListener("click", (e) => { e.stopPropagation(); setMutedState(!muted); onToggle(muted); });
+  b.addEventListener("click", (e) => { e.stopPropagation(); setMutedState(!muted); onToggle(muted); unlock(); if (!muted) playDing(); }); // 开声音时响一下，当场确认能听到
   return b;
 }

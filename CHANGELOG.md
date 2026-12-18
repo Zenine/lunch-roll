@@ -1,4 +1,6 @@
 # CHANGELOG
+- 2026-12-18 README 与页面文案不再限定午饭和同事，结果图片文件名改为 `fanshai-日期.png`（README、`client/main.ts`、`poster-model.ts`、测试）。
+- 2026-12-18 roll 音效调大并加限幅，锁屏或来电后可恢复，开声音时响一声确认（`client/sound.ts`、测试）。
 - 2026-12-18 加店改为连续添加：加完不关抽屉、可撤销、标出已在列表、搜索栏固定并保留上次搜索（`client/main.ts`、`add-state.ts`、`style.css`、测试、README）。
 - 2026-12-18 建好饭局后自动弹出分享面板，“分享饭局”按钮移到饭局名右侧（`client/main.ts`、`memory.ts`、`style.css`、测试、README）。
 - 2026-12-18 候选 3 家以上时重 roll 避开刚才那家，不再连出同一家（`shared/rules.ts`、`server/app.ts`、测试、README、设计文档）。

@@ -150,7 +150,7 @@ function skeleton(): HTMLElement {
 // ---------- 首页：建饭局 ----------
 function renderHome() {
   const err = h("div", { class: "err" });
-  const name = h("input", { type: "text", placeholder: "饭局名称，如：研发部午饭", maxlength: 30 }) as HTMLInputElement;
+  const name = h("input", { type: "text", placeholder: "饭局名称，如：周五聚餐", maxlength: 30 }) as HTMLInputElement;
   const create = h("button", { class: "primary block" }, "用我的位置建饭局") as HTMLButtonElement;
   const addrHost = h("div");
   const make = async (pos: Record<string, number>) => {
@@ -176,7 +176,7 @@ function renderHome() {
   const rooms = memory.rooms();
   fill(app, 
     brand(),
-    h("div", { class: "muted" }, "建一个饭局，把链接发给同事，一起选店、排除、roll。"),
+    h("div", { class: "muted" }, "建一个饭局，把链接发给大家，一起选店、排除、roll。"),
     name, create, err, addrHost,
     rooms.length ? h("h2", {}, "我加入过的饭局") : null,
     ...rooms.map((r) => h("a", { class: "card link-card", href: `/r/${r.id}` }, h("span", { class: "link-name" }, r.name), svgSpan("chev", SVG_CHEVRON))),
@@ -379,7 +379,7 @@ async function renderRoom(roomId: string) {
     const qr = h("div", { class: "qr" });
     qr.innerHTML = qrSvg(url); // 仅含本地生成的 SVG
     fill(drawerHost, h("div", { class: "drawer" }, h("div", { class: "inner" },
-      drawerHead(justCreated ? "饭局建好了，发给同事" : target ? `分享“${name}”` : "分享饭局", close),
+      drawerHead(justCreated ? "饭局建好了，发给大家" : target ? `分享“${name}”` : "分享饭局", close),
       input,
       h("div", { class: "row" }, copy, canShare(data) ? h("button", { onclick: () => nativeShare(data) }, "发送给…") : null),
       tip, qr,
