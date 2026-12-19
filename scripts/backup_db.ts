@@ -13,10 +13,15 @@ export function backupDb(dbPath: string, dir: string, keep: number, now: Date): 
   rmSync(tmp, { force: true });
   try {
     // VACUUM INTO 取一致快照（含 WAL），服务不用停
-    const src = new Database(dbPath);
+    const src = new Database(dbPath, { readonly: true });
     try { src.exec("pragma busy_timeout=10000"); src.query("vacuum into ?").run(tmp); } finally { src.close(); }
     const copy = new Database(tmp, { readonly: true });
     try {
+      // SQLite 也接受零字节文件。只校验表结构，允许尚未创建饭局的新库。
+      const tables = copy.query("select name from sqlite_master where type = 'table'").all() as { name: string }[];
+      for (const name of ["rooms", "members", "shops", "rounds", "exclusions"]) {
+        if (!tables.some((table) => table.name === name)) throw new Error(`备份缺少必要表：${name}`);
+      }
       const r = copy.query("pragma integrity_check").get() as { integrity_check: string };
       if (r.integrity_check !== "ok") throw new Error(`备份校验未通过：${r.integrity_check}`);
     } finally { copy.close(); }

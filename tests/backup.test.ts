@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openDb } from "../src/server/db";
 import { backupDb } from "../scripts/backup_db";
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "backup-"));
   const path = join(root, "lunch.db");
-  const db = new Database(path, { create: true });
+  const db = openDb(path);
   db.exec("pragma journal_mode=WAL; create table t(x); insert into t values (1),(2)");
   return { path, dir: join(root, "backups"), db };
 }
@@ -41,3 +42,18 @@ test("同一天重跑覆盖当天那份；源库不存在时报错且不删旧�
   expect(() => backupDb(path + ".none", dir, 7, day(1))).toThrow();
   expect(readdirSync(dir)).toEqual(["lunch-2026-12-02.db"]);
 });
+
+for (const problem of ["零字节", "缺表"]) {
+  test(problem + "源库不能覆盖当天备份或触发历史清理", () => {
+    const { path, dir, db } = setup();
+    const yesterday = backupDb(path, dir, 7, day(0));
+    const today = backupDb(path, dir, 7, day(1));
+    const originals = [readFileSync(yesterday), readFileSync(today)];
+    if (problem === "缺表") db.exec("drop table exclusions");
+    db.close();
+    if (problem === "零字节") writeFileSync(path, "");
+    expect(() => backupDb(path, dir, 1, day(1))).toThrow();
+    expect([readFileSync(yesterday), readFileSync(today)]).toEqual(originals);
+    expect(readdirSync(dir)).toHaveLength(2);
+  });
+}

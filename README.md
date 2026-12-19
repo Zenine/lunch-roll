@@ -61,7 +61,7 @@ AMAP_KEY=<你的高德 Web 服务 Key> bun run dev
 
 ### 备份
 
-`DB_PATH=<数据库> BACKUP_DIR=<备份目录> bun run scripts/backup_db.ts` 生成当天的一致快照（不用停服务），校验通过后只保留最近 7 份，份数可用 `BACKUP_KEEP` 调整。建议用定时任务每天跑一次。恢复时停掉服务，删掉旧库的 `-wal`、`-shm` 文件，用备份文件替换 `DB_PATH`，再启动。
+`DB_PATH=<数据库> BACKUP_DIR=<备份目录> bun run scripts/backup_db.ts` 生成当天的一致快照（不用停服务），检查五张业务表和数据库完整性，空文件或缺表时保留原备份。校验通过后只保留最近 7 份，份数可用 `BACKUP_KEEP` 调整。建议用定时任务每天跑一次。恢复时停掉服务，删掉旧库的 `-wal`、`-shm` 文件，用备份文件替换 `DB_PATH`，再启动。
 
 ## 分享卡片与图标
 

@@ -1,4 +1,6 @@
 # CHANGELOG
+- 2026-12-20 修正 `scripts/backup_db.ts`，拒绝缺少业务表的快照并保留原有备份。
+- 2026-12-19 [复现空源库覆盖当天备份，记录 backup_db.ts 的校验缺口与回归条件。](docs/archive/reviews/2026-12-19-数据库备份审阅.md)
 - 2026-12-18 邀请卡、邀请文字、链接预览与加入页写明饭局定位（`client/invite.ts`、`share.ts`、`page.ts`、`app.ts`、`client/main.ts`、测试、README）。
 - 2026-12-18 修复加回旧店可突破 5 公里：太远的旧店折叠且不可加，其余按远近排，服务端同样拦截（`shared/radius.ts`、`add-state.ts`、`app.ts`、`client/main.ts`、测试、README）。
 - 2026-12-18 店铺卡片照片由竖图改为正方形，减少左右裁切（`style.css`）。
