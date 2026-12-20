@@ -1,4 +1,5 @@
 # CHANGELOG
+- 2026-12-20 `scripts/backup_db.ts` 拒绝空饭局快照顶掉有数据的备份，先拦零字节库，测试与 README 同步。
 - 2026-12-20 修正 `scripts/backup_db.ts`，拒绝缺少业务表的快照并保留原有备份。
 - 2026-12-19 [复现空源库覆盖当天备份，记录 backup_db.ts 的校验缺口与回归条件。](docs/archive/reviews/2026-12-19-数据库备份审阅.md)
 - 2026-12-18 邀请卡、邀请文字、链接预览与加入页写明饭局定位（`client/invite.ts`、`share.ts`、`page.ts`、`app.ts`、`client/main.ts`、测试、README）。
