@@ -22,7 +22,7 @@ export type Deps = {
   tips?: Pick<ReturnType<typeof createTipsClient>, "search">;
   now: () => Date;
   rand: () => number;
-  trustProxy?: boolean; // 仅当前面有可信反代时为 true，才读取 X-Real-IP
+  trustProxy?: boolean; // 仅当前面有可信反代时为 true，才读取 X-Real-IP 和 X-Forwarded-*
   indexPath?: string; // 前端入口 html，默认 ./public/index.html
   photo?: (url: string) => Promise<Photo | null>; // 取店铺照片，测试时注入
   place?: (lat: number, lng: number) => Promise<string | null>; // 坐标（GCJ-02）查地名
@@ -80,9 +80,11 @@ export function createApp(deps: Deps): Hono {
 
   const origin = (c: Context): string => {
     if (deps.publicOrigin) return deps.publicOrigin.replace(/\/$/, "");
-    const proto = c.req.header("X-Forwarded-Proto") ?? new URL(c.req.url).protocol.replace(":", "");
-    const host = c.req.header("X-Forwarded-Host")?.split(",")[0]?.trim() || c.req.header("Host") || new URL(c.req.url).host;
-    return `${proto}://${host}`;
+    const url = new URL(c.req.url);
+    const forwarded = (name: string) => (deps.trustProxy ? c.req.header(name)?.split(",")[0]?.trim() : undefined);
+    const proto = forwarded("X-Forwarded-Proto")?.toLowerCase();
+    const host = forwarded("X-Forwarded-Host") || c.req.header("Host") || url.host;
+    return `${proto === "http" || proto === "https" ? proto : url.protocol.slice(0, -1)}://${host}`;
   };
   const indexHtml = () => Bun.file(deps.indexPath ?? "./public/index.html").text();
   const page = async (c: Context, roomName: string | null, path: string, place: string | null = null) =>

@@ -50,7 +50,7 @@ AMAP_KEY=<你的高德 Web 服务 Key> bun run dev
 | `PORT` | 18620 | 监听端口 |
 | `DB_PATH` | `data/lunch.db` | SQLite 文件，目录不存在会自动创建 |
 | `PUBLIC_ORIGIN` | 无 | 对外地址，如 `https://lunch.example.com`，用于分享卡片的绝对地址；不设则按请求头推断 |
-| `TRUST_PROXY` | 无 | 设为 `1` 时信任反向代理传来的 `X-Real-IP` 作为限流 IP；只在反向代理后面设置 |
+| `TRUST_PROXY` | 无 | 设为 `1` 时信任反向代理传来的 `X-Real-IP`（限流 IP）和 `X-Forwarded-Proto`、`X-Forwarded-Host`（推断对外地址）；只在反向代理后面设置 |
 
 上线建议：
 

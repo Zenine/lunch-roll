@@ -1,5 +1,6 @@
 import { beijingDate } from "../shared/rules";
 import { mapSpec } from "../shared/map-view";
+import { createLimiter } from "./limit";
 import { fetchPhoto, type Photo } from "./photo";
 
 export type AmapPoi = {
@@ -51,21 +52,27 @@ export function createAmapClient(opts: {
   const now = opts.now ?? (() => Date.now());
   const dailyLimit = opts.dailyLimit ?? 4000;
   const cache = new Map<string, { at: number; pois: AmapPoi[] }>();
-  const hits = new Map<string, number[]>();
+  const perRoom = createLimiter({ limit: PER_ROOM_PER_WINDOW, windowMs: WINDOW_MS });
   const timeoutMs = opts.timeoutMs ?? 5000;
   const maps = new Map<string, { at: number; img: Photo }>();
   let day = "", dayCount = 0;
+  // 当天额度（北京时间）是否用完，跨天清零
+  const dailyFull = (t: number): boolean => {
+    const d = beijingDate(new Date(t));
+    if (d !== day) { day = d; dayCount = 0; }
+    return dayCount >= dailyLimit;
+  };
 
   const sweep = () => {
     const t = now();
     for (const [k, v] of cache) if (t - v.at > CACHE_MS) cache.delete(k);
     for (const [k, v] of maps) if (t - v.at > MAP_CACHE_MS) maps.delete(k);
-    for (const [k, v] of hits) if (!v.some((x) => t - x < WINDOW_MS)) hits.delete(k);
+    perRoom.sweep(t);
   };
 
   return {
     sweep,
-    stats: () => ({ cache: cache.size, hits: hits.size }),
+    stats: () => ({ cache: cache.size, hits: perRoom.size() }),
     async searchAround(roomId: string, center: { lat: number; lng: number }, q: string, radius: number): Promise<AmapPoi[]> {
       const t = now();
       const loc = `${center.lng},${center.lat}`;
@@ -74,13 +81,8 @@ export function createAmapClient(opts: {
       if (c && t - c.at <= CACHE_MS) return c.pois;
 
       // 限流只计真正打到高德的请求（缓存命中不消耗额度）
-      const recent = (hits.get(roomId) ?? []).filter((x) => t - x < WINDOW_MS);
-      if (recent.length >= PER_ROOM_PER_WINDOW) throw new AmapError("rate_limited", "搜索太频繁，请稍后再试");
-      const d = beijingDate(new Date(t));
-      if (d !== day) { day = d; dayCount = 0; }
-      if (dayCount >= dailyLimit) throw new AmapError("rate_limited", "今天的搜索额度用完了");
-      recent.push(t);
-      hits.set(roomId, recent);
+      if (dailyFull(t)) throw new AmapError("rate_limited", "今天的搜索额度用完了");
+      if (!perRoom.hit(roomId, t)) throw new AmapError("rate_limited", "搜索太频繁，请稍后再试");
       dayCount++;
 
       const url = new URL("https://restapi.amap.com/v5/place/around");
@@ -113,9 +115,7 @@ export function createAmapClient(opts: {
       const t = now(), loc = `${center.lng.toFixed(6)},${center.lat.toFixed(6)}`, ck = `${loc}|${outer}`;
       const c = maps.get(ck);
       if (c && t - c.at <= MAP_CACHE_MS) return c.img;
-      const d = beijingDate(new Date(t));
-      if (d !== day) { day = d; dayCount = 0; }
-      if (dayCount >= dailyLimit) return null;
+      if (dailyFull(t)) return null;
       dayCount++;
       const { zoom, size } = mapSpec(center.lat, outer);
       const url = new URL("https://restapi.amap.com/v3/staticmap");
@@ -128,9 +128,7 @@ export function createAmapClient(opts: {
     },
     // 坐标（GCJ-02）查地名：所在楼宇或园区 → 路名门牌 → 最近地点；查不到返回 null
     async placeName(lat: number, lng: number): Promise<string | null> {
-      const d = new Date(now() + 8 * 3600_000).toISOString().slice(0, 10);
-      if (d !== day) { day = d; dayCount = 0; }
-      if (dayCount >= dailyLimit) return null;
+      if (dailyFull(now())) return null;
       dayCount++;
       const url = new URL("https://restapi.amap.com/v3/geocode/regeo");
       for (const [k, v] of Object.entries({ key: opts.key, location: `${lng.toFixed(6)},${lat.toFixed(6)}`, extensions: "all", radius: "200" })) url.searchParams.set(k, v);

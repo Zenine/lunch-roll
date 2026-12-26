@@ -79,3 +79,22 @@ test("邀请写明定位，没有地名时不写", () => {
   expect(inviteShareData("研发部", url, "西湖文化广场").text).toBe("在西湖文化广场附近吃什么？点进来一起 roll");
   expect(injectMeta(HTML, "研发部", "", "/", "<广场>")).toContain(`property="og:description" content="在&lt;广场&gt;附近吃什么？点进来一起 roll"`);
 });
+
+test("饭局名里的占位符文字原样显示", () => {
+  const html = HTML.replace("</head>", `<meta property="og:url" content="__ORIGIN____PATH__"></head>`);
+  const out = injectMeta(html, "__ORIGIN__ __PATH__", "https://x.y", "/r/abcd1234");
+  expect(out).toContain("<title>__ORIGIN__ __PATH__ · 饭骰</title>");
+  expect(out).toContain(`property="og:url" content="https://x.y/r/abcd1234"`);
+});
+
+test("分享预览网址只在信任代理时读转发头，协议只认 http 和 https", async () => {
+  const url = async (trustProxy: boolean, headers: Record<string, string>) => {
+    const app = createApp({ db: openDb(":memory:"), amap: { searchAround: async () => [] }, now: () => new Date(), rand: () => 0, trustProxy });
+    const html = await (await app.request("http://lunch.test/", { headers })).text();
+    return html.match(/property="og:url" content="([^"]*)"/)![1];
+  };
+  const forged = { "X-Forwarded-Proto": "https, http", "X-Forwarded-Host": "evil.example, a.b" };
+  expect(await url(false, forged)).toBe("http://lunch.test/");
+  expect(await url(true, forged)).toBe("https://evil.example/");
+  expect(await url(true, { "X-Forwarded-Proto": "javascript" })).toBe("http://lunch.test/");
+});

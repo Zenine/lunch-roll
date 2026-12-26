@@ -3,6 +3,7 @@ import { RADII, radiusKm, nextRadius, noResultHint } from "../shared/radius";
 import { createMemory } from "./memory";
 import { avatarFor } from "./avatar";
 import { parseApiResponse } from "./api";
+import { inviteTarget, tryShare } from "./share-room";
 import { renderInvite } from "./invite";
 import { playSlot, setMuteToggleHandler } from "./slot";
 import { initMuted, installUnlock } from "./sound";
@@ -133,16 +134,15 @@ function addressPicker(onPick: (t: Tip) => void): HTMLElement {
   return box;
 }
 
-// 复制文本：优先 clipboard，失败时选中 input 并提示长按复制
-async function copyText(text: string, input: HTMLInputElement | null): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* 回落 */ }
-  if (input) { input.focus(); input.select(); input.setSelectionRange(0, text.length); }
-  return false;
+// 复制文本并在按钮上提示“已复制”；浏览器不让复制时弹框供长按复制
+async function copyText(text: string, label: Element) {
+  try { await navigator.clipboard.writeText(text); } catch { prompt("长按复制：", text); return; }
+  const idle = label.textContent;
+  if (idle === "已复制") return;
+  label.textContent = "已复制"; setTimeout(() => { label.textContent = idle; }, 2000);
 }
 const canShare = (data: ShareData) => typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare(data));
-async function nativeShare(data: ShareData) {
-  try { await navigator.share(data); } catch { /* 用户取消 */ }
-}
+const nativeShare = (data: ShareData) => tryShare((d) => navigator.share(d), data);
 
 function drawerHead(title: string, close: () => void): HTMLElement {
   return h("div", { class: "row drawer-head" }, h("h1", { style: "flex:1" }, title), h("button", { class: "close", onclick: close }, svgSpan("ic", SVG_X), "关闭"));
@@ -187,26 +187,31 @@ function renderHome() {
   const name = h("input", { type: "text", placeholder: "饭局名称，如：周五聚餐", maxlength: 30 }) as HTMLInputElement;
   const create = h("button", { class: "primary block" }, "用我的位置建饭局") as HTMLButtonElement;
   const addrHost = h("div");
+  let making = false; // 正在建饭局，连点不重复建
   const make = async (pos: Record<string, number | string>) => {
+    if (making) return;
+    making = create.disabled = true;
     try {
       const r = await api("POST", "/api/rooms", { name: name.value.trim(), ...pos });
       memory.rememberRoom({ id: r.roomId, name: name.value.trim() });
       memory.markJustCreated(r.roomId);
       location.href = `/r/${r.roomId}`;
-    } catch (e) { err.textContent = (e as Error).message; create.disabled = false; }
+    } catch (e) { err.textContent = (e as Error).message; making = create.disabled = false; }
   };
-  const showAddress = () => fill(addrHost, h("div", { class: "or" }, "或输入地址，在那附近找店"),
+  // 建好后按返回键回到首页，恢复可点
+  addEventListener("pageshow", (e) => { if ((e as PageTransitionEvent).persisted) making = create.disabled = false; });
+  fill(addrHost, h("div", { class: "or" }, "或输入地址，在那附近找店"),
     addressPicker((t) => { err.textContent = ""; if (!name.value.trim()) { err.textContent = "请先填饭局名称"; return; } void make({ gcjLat: t.gcjLat, gcjLng: t.gcjLng, placeName: t.name }); }));
   create.addEventListener("click", async () => {
     err.textContent = "";
     if (!name.value.trim()) { err.textContent = "请先填饭局名称"; return; }
     create.disabled = true;
     await refreshLocation();
+    if (making) return; // 等定位时已选了地址
     const loc = memory.getLocation();
-    if (!loc) { err.textContent = "没有拿到定位（非 HTTPS 页面浏览器不提供定位），请输入地址或地标"; create.disabled = false; showAddress(); return; }
+    if (!loc) { err.textContent = "没有拿到定位（非 HTTPS 页面浏览器不提供定位），请输入地址或地标"; create.disabled = false; return; }
     await make({ lat: loc.lat, lng: loc.lng });
   });
-  showAddress();
   const rooms = memory.rooms();
   fill(app, h("div", { class: "narrow" },
     h("div", { class: "hero" },
@@ -368,10 +373,8 @@ async function renderRoom(roomId: string) {
     const label = btn.lastElementChild!;
     btn.addEventListener("click", async () => {
       const data = { text };
-      if (canShare(data)) { await nativeShare(data); return; }
-      label.textContent = (await copyText(text, null)) ? "已复制" : "复制失败，请手动复制";
-      if (label.textContent === "复制失败，请手动复制") prompt("长按复制：", text);
-      setTimeout(() => { label.textContent = "分享结果"; }, 2000);
+      if (canShare(data) && await nativeShare(data)) return;
+      await copyText(text, label);
     });
     return btn;
   }
@@ -418,8 +421,7 @@ async function renderRoom(roomId: string) {
     };
     const send = async () => {
       if (!sharable) { guide(); return; }
-      try { await navigator.share(data); }
-      catch (e) { if ((e as Error).name !== "AbortError") guide(); } // 主动取消不提示
+      if (!(await nativeShare(data))) guide();
     };
     const buttons = [
       sharable || inWeChat ? h("button", { class: "primary", onclick: () => void send() }, svgSpan("ic", SVG_SHARE), "转发或保存图片") : null,
@@ -429,10 +431,7 @@ async function renderRoom(roomId: string) {
   }
   function copyButton(label: string, text: string): HTMLElement {
     const name = h("span", {}, label), b = h("button", { class: "second" }, svgSpan("ic", SVG_COPY), name);
-    b.addEventListener("click", async () => {
-      if (!(await copyText(text, null))) { prompt("长按复制：", text); return; }
-      name.textContent = "已复制"; setTimeout(() => { name.textContent = label; }, 2000);
-    });
+    b.addEventListener("click", () => void copyText(text, name));
     return b;
   }
 
@@ -451,20 +450,33 @@ async function renderRoom(roomId: string) {
   function openShareDrawer(target?: { id: string; name: string }, back?: () => void, justCreated = false) {
     const id = target?.id ?? roomId;
     const url = roomUrl(location.origin, id);
-    const name = target?.name ?? state?.room.name ?? "";
+    let name = target?.name ?? state?.room.name ?? "";
     let dispose = () => {};
     let open = true;
     const close = () => { open = false; dispose(); if (back) back(); else fill(drawerHost, ); };
     const inWeChat = /MicroMessenger/i.test(navigator.userAgent);
     const body = h("div", {}, loadingLine("正在生成邀请卡…"));
-    fill(drawerHost, h("div", { class: "drawer poster-drawer" }, h("div", { class: "inner" },
-      drawerHead(justCreated ? "饭局建好了，发给大家" : target ? `分享“${name}”` : "分享饭局", close), body)));
+    const head = drawerHead(justCreated ? "饭局建好了，发给大家" : target ? `分享“${name}”` : "分享饭局", close);
+    fill(drawerHost, h("div", { class: "drawer poster-drawer" }, h("div", { class: "inner" }, head, body)));
     void (async () => {
-      const place = await roomPlace(id);
+      const room = id === roomId ? state?.room : undefined;
+      const info = room && (room.center.name || !justCreated) ? { name: room.name, place: room.center.name }
+        : await inviteTarget({ get: async () => (await api("GET", `/api/rooms/${id}`)).room, name, waitPlace: justCreated });
       if (!open) return;
+      if (!info) {
+        fill(body, h("p", {}, "这个饭局已失效，发出去的链接打不开。"),
+          h("button", { class: "danger", onclick: () => { memory.removeRoom(id); close(); } }, "移除记录"));
+        return;
+      }
+      const place = info.place;
+      if (target && info.name !== name) { name = info.name; head.querySelector("h1")!.textContent = `分享“${name}”`; memory.rememberRoom({ id, name }); }
       const text = inviteText(name, url, place);
       const link: ShareData = { ...inviteShareData(name, url, place) };
-      const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? h("button", { class: "second", onclick: () => nativeShare(link) }, svgSpan("ic", SVG_SHARE), "发送链接") : null];
+      const textButtons = () => [copyButton("复制邀请链接", text), !inWeChat && canShare(link) ? sendLink() : null];
+      const sendLink = () => {
+        const label = h("span", {}, "发送链接");
+        return h("button", { class: "second", onclick: async () => { if (!(await nativeShare(link))) await copyText(text, label); } }, svgSpan("ic", SVG_SHARE), label);
+      };
       const preview = h("div", { class: "invite-text" }, text);
       const hint = h("div", { class: "muted invite-hint" }, inviteHint({ inWeChat, isCurrent: id === roomId }));
       try {
@@ -476,16 +488,6 @@ async function renderRoom(roomId: string) {
           h("div", { class: "poster-actions" }, ...pic.buttons, ...textButtons()), preview, hint)));
       } catch { if (open) fill(body, h("div", { class: "poster-actions" }, ...textButtons()), preview, hint); } // 画不出图也能发链接
     })();
-  }
-
-  // 饭局定位的地名；刚建好时服务端还在查，等一两秒再取，取不到就不写
-  async function roomPlace(id: string): Promise<string | null> {
-    if (id === roomId && state?.room.center.name) return state.room.center.name;
-    for (let i = 0; i < 3; i++) {
-      if (i) await new Promise((r) => setTimeout(r, 700));
-      try { const name = (await api("GET", `/api/rooms/${id}`)).room.center.name; if (name) return name; } catch { return null; }
-    }
-    return null;
   }
 
   // 店铺分布：高德底图 + 三个距离圈 + 按远近编号的店；点编号或列表互相对应
