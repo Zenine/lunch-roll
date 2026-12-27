@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
 """布局检查：首页、饭局页、加店抽屉、roll 动画遮罩四种状态 × 多宽度，断言无横向滚动、可点击元素两两不重叠。
 用法：PLAYWRIGHT_BROWSERS_PATH=~/.cache/ms-playwright python3 scripts/check_layout.py [BASE_URL] [OUT_DIR]
-需要服务已注入高德 Key（真实搜索“面”）。"""
-import json, os, sys, urllib.request
+不给 BASE_URL 时自己起一个临时服务，数据只在内存里，跑完就没有了；需要环境变量 AMAP_KEY（真实搜索“面”）和已构建的 public/app.js。
+给了 BASE_URL 就连那个服务，会在它的数据库里留下 6 个“布局测试”饭局，别指向线上。"""
+import atexit, json, os, socket, subprocess, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18620"
 OUT = os.path.expanduser(sys.argv[2] if len(sys.argv) > 2 else os.path.join(__import__("tempfile").gettempdir(), "lunch-roll-layout"))
 WIDTHS = [320, 375, 414, 768, 1024, 1280]  # 768 覆盖 ≥720 居中弹窗，1024/1280 覆盖 ≥900 双栏
 LONG = {"amapId": None, "name": "这是一家名字特别特别长的老字号手工拉面馆分店（西湖文化广场旗舰店二号楼）", "address": "浙江省杭州市上城区一个非常非常长的地址字符串用来测试自动换行不撑破宽度1234567890abcdefghijklmnopqrstuvwxyz",
         "lat": None, "lng": None, "photoUrl": None, "rating": None, "cost": None}
 
+def start_server():
+    if not os.environ.get("AMAP_KEY"): sys.exit("缺少环境变量 AMAP_KEY")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    env = {**os.environ, "HOST": "127.0.0.1", "PORT": str(port), "DB_PATH": ":memory:"}
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.Popen(["bun", "run", "src/server/main.ts"], cwd=root, env=env, stdout=subprocess.DEVNULL)
+    atexit.register(lambda: (proc.terminate(), proc.wait()))
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(100):
+        if proc.poll() is not None: sys.exit(f"临时服务没起来，退出码 {proc.returncode}")
+        try: urllib.request.urlopen(base).close(); return base
+        except OSError: time.sleep(0.1)
+    sys.exit("临时服务 10 秒内没有响应")
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else start_server()
 os.makedirs(OUT, exist_ok=True)
 def post(path, data, mid=None):
     h = {"content-type": "application/json"}

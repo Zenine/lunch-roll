@@ -72,7 +72,7 @@ AMAP_KEY=<你的高德 Web 服务 Key> bun run dev
 ## 开发与验证
 
 - `bash scripts/verify.sh`：类型检查、单元测试、前端打包、颜色对比度检查。测试不调用真实高德接口。
-- `python3 scripts/check_layout.py`：在 320–1280 六种宽度下检查无横向滚动、可点元素不重叠（需要服务已在本地运行并配好 Key）。
+- `python3 scripts/check_layout.py`：在 320–1280 六种宽度下检查无横向滚动、可点元素不重叠（自己起临时服务，数据只在内存里；需要环境变量 `AMAP_KEY` 和已构建的 `public/app.js`）。
 - 技术栈：Bun + Hono + `bun:sqlite`，前端为原生 TypeScript，由 `bun build` 打包，无前端框架。
 - 设计文档：`docs/superpowers/specs/2026-12-17-lunch-roll-design.md`。
 
