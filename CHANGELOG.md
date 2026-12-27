@@ -1,4 +1,5 @@
 # CHANGELOG
+- 2026-12-27 删除已修复的数据库备份审阅：`docs/archive/reviews/2026-12-19-数据库备份审阅.md`。
 - 2026-12-27 布局检查默认自起临时服务、数据只放内存，不再往线上库建局；清掉线上223个测试局（`check_layout.py`、README）。
 - 2026-12-26 分享其他饭局改用服务端名称，失效饭局给出提示并可移除，系统分享被拒时改为复制（`client/share-room.ts`、`main.ts`、`api.ts`、测试）。
 - 2026-12-26 首页连点不再重复建饭局，定位失败后保留已填地址（`client/main.ts`）。
@@ -6,7 +7,7 @@
 - 2026-12-26 合并高德每日计数与单饭局限流的重复代码，分享卡片字体检查改用实际标题文字（`amap.ts`、`build_og.py`）。
 - 2026-12-20 `scripts/backup_db.ts` 拒绝空饭局快照顶掉有数据的备份，先拦零字节库，测试与 README 同步。
 - 2026-12-20 修正 `scripts/backup_db.ts`，拒绝缺少业务表的快照并保留原有备份。
-- 2026-12-19 [复现空源库覆盖当天备份，记录 backup_db.ts 的校验缺口与回归条件。](docs/archive/reviews/2026-12-19-数据库备份审阅.md)
+- 2026-12-19 复现空源库覆盖当天备份，记录 backup_db.ts 的校验缺口与回归条件。
 - 2026-12-18 邀请卡、邀请文字、链接预览与加入页写明饭局定位（`client/invite.ts`、`share.ts`、`page.ts`、`app.ts`、`client/main.ts`、测试、README）。
 - 2026-12-18 修复加回旧店可突破 5 公里：太远的旧店折叠且不可加，其余按远近排，服务端同样拦截（`shared/radius.ts`、`add-state.ts`、`app.ts`、`client/main.ts`、测试、README）。
 - 2026-12-18 店铺卡片照片由竖图改为正方形，减少左右裁切（`style.css`）。
